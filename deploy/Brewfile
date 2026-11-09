@@ -1,0 +1,3 @@
+brew "kafka"
+brew "prometheus"
+brew "grafana"
