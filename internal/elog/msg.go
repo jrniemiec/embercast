@@ -1,0 +1,120 @@
+package elog
+
+// Fixed log messages. Every entry uses one of these, never a formatted
+// string, so one grep finds every occurrence across every process:
+//
+//	jq 'select(.msg == "event confirmed")' local/logs/*.jsonl
+//
+// Keep them lower case, present tense where it reads naturally, and stable:
+// a dashboard or alert may match on the text.
+const (
+	// Process lifecycle.
+	MsgStarted      = "started"
+	MsgStopping     = "stopping"
+	MsgStopped      = "stopped"
+	MsgConfigLoaded = "config loaded"
+	MsgLockHeld     = "runlock held by another process"
+	MsgLevelChanged = "log level changed"
+	MsgStats        = "stats" // the 60-second line each worker writes
+
+	// Sources. MsgResumed carries Gap: how much time the reader was away,
+	// which is the number that decides whether data was lost (SPEC section 8).
+	MsgConnected    = "source connected"
+	MsgDisconnected = "source disconnected"
+	MsgReconnecting = "source reconnecting"
+	MsgResumed      = "source resumed"
+	MsgCursorSaved  = "cursor saved"
+	MsgItemDropped  = "item dropped by filter"
+
+	// Kafka.
+	MsgPublished  = "message published"
+	MsgConsumed   = "message consumed"
+	MsgPublishErr = "publish failed"
+	MsgLagHigh    = "consumer lag high"
+
+	// Embedding and clustering.
+	MsgEmbedded       = "batch embedded"
+	MsgDuplicate      = "duplicate text skipped"
+	MsgClusterCreated = "cluster created"
+	MsgClusterRising  = "cluster rising"
+	MsgClusterMerged  = "clusters merged"
+	MsgClusterEvicted = "cluster evicted"
+	MsgClusterTitled  = "cluster titled"
+
+	// Wikipedia.
+	MsgSpikeDetected = "page spike detected"
+	MsgPageFetched   = "page fetched"
+
+	// Matching and events. "ember" is product vocabulary only (SPEC section 0),
+	// so these say what the state machine says.
+	MsgEventRising    = "event rising"
+	MsgEventConfirmed = "event confirmed"
+	MsgEventFading    = "event fading"
+	MsgEventClosed    = "event closed"
+	MsgEventExpired   = "event expired unconfirmed"
+	MsgEventMerged    = "events merged"
+	MsgMatched        = "sighting matched"
+	MsgNearMiss       = "sighting below match threshold"
+	MsgLateSighting   = "sighting too late to count"
+
+	// LLM.
+	MsgLLMCall       = "llm call"
+	MsgLLMInvalid    = "llm reply failed validation"
+	MsgLLMCached     = "llm reply served from cache"
+	MsgBudgetReached = "llm budget reached"
+
+	// Archive and evals.
+	MsgFileWritten = "archive file written"
+	MsgCompacted   = "archive compacted"
+	MsgEvalDone    = "eval finished"
+)
+
+// Attribute keys. Shared so that a field means the same thing in every
+// process and a Grafana or jq query written once keeps working.
+//
+// These are log fields, not metric labels: IDs, titles and URLs belong here
+// but never on a metric (SPEC section 9).
+const (
+	Component = "component" // "read bsky", "work cluster", "web"
+	PID       = "pid"
+	Version   = "version"
+	LevelKey  = "level_set" // not "level": slog owns that key
+
+	Source  = "source" // bsky | wiki | gdelt
+	Topic   = "topic"  // a Kafka topic, always
+	Group   = "group"  // consumer group
+	Key     = "key"    // partition key
+	Offset  = "offset"
+	Lag     = "lag"
+	Gap     = "gap" // how long a reader was disconnected
+	Cursor  = "cursor"
+	Count   = "count"
+	Dropped = "dropped"
+	Reason  = "reason"
+	Err     = "err"
+	Took    = "took" // a duration
+
+	Cluster  = "cluster"  // cluster ID
+	Page     = "page"     // Wikipedia page title
+	Event    = "event"    // event ID
+	Sighting = "sighting" // sighting ID
+	State    = "state"    // rising | confirmed | fading | closed
+	Family   = "family"   // social | encyclopedia | news | official
+	Category = "category"
+	Title    = "title"
+	Burst    = "burst" // burst score
+	Score    = "score" // match score; never bare elsewhere
+	Rank     = "rank"
+	Posts    = "posts"
+	Authors  = "authors"
+	Edits    = "edits"
+	Editors  = "editors"
+
+	Model   = "model"
+	Prompt  = "prompt" // prompt version, e.g. "title-v1"
+	Job     = "job"    // title | edit | summary
+	Tokens  = "tokens"
+	Cost    = "cost"
+	Path    = "path" // a file the process wrote
+	Records = "records"
+)
