@@ -9,6 +9,8 @@ build:
 
 test:
 	$(GO) test ./...
+fmt:
+	@$(GO) fmt ./...
 
 install-services:
 	brew bundle install --no-upgrade --file=./deploy/Brewfile
