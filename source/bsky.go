@@ -160,7 +160,14 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position
 		p, reason, clamped := toPost(ev, lang)
 		if reason != "" {
 			st.drop(reason)
+			if elog.IsTrace() {
+				elog.TraceSample(elog.MsgItemDropped, elog.Source, "bsky", elog.Cursor, ev.Cursor, elog.Reason, reason)
+			}
 		} else {
+			if elog.IsTrace() {
+				elog.TraceSample(elog.MsgItemRead, elog.Source, "bsky", elog.Cursor, ev.Cursor,
+					"uri", p.URI, "lang", p.Lang, "text", p.Text)
+			}
 			if err := emit(p, ev.Cursor, ev.TimeUS); err != nil {
 				return sinkError{err}
 			}

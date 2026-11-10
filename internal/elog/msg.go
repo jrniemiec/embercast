@@ -25,6 +25,7 @@ const (
 	MsgResumed      = "source resumed"
 	MsgCursorLoaded = "cursor loaded"
 	MsgCursorSaved  = "cursor saved"
+	MsgItemRead     = "item read"
 	MsgItemDropped  = "item dropped by filter"
 
 	// Kafka.
