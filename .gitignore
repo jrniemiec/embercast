@@ -2,10 +2,9 @@
 local/
 bin/
 *.exe
-*.exe~
 *.test
 *.out
-
+*~
 
 # Machine-local build settings (build tags), included by the Makefile if present
 Makefile.local
