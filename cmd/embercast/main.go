@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jrniemiec/embercast/internal/elog"
+	"github.com/jrniemiec/embercast/internal/runlock"
 	"github.com/jrniemiec/embercast/internal/version"
 )
 
@@ -44,6 +45,7 @@ flags:
 func main() {
 	var (
 		logDir   = flag.String("log-dir", filepath.Join("local", "logs"), "directory for this process's log file")
+		runDir   = flag.String("run-dir", filepath.Join("local", "run"), "directory for lock, cursor and state files")
 		logLevel = flag.String("log-level", "info", "trace|debug|info|warn|error")
 		verbose  = flag.Bool("v", false, "also write every level to stderr")
 	)
@@ -81,6 +83,18 @@ func main() {
 	}
 	elog.Init(path, component, version.String(buildVersion), lvl, *verbose, logMaxMB, logBackups, logMaxDays)
 
+	// Singletons refuse to start twice: two readers would publish every item
+	// twice, and two stateful workers would each hold half the state.
+	if singleton(args) {
+		unlock, err := runlock.Lock(*runDir, component)
+		if err != nil {
+			elog.Error(elog.MsgLockHeld, elog.Err, err.Error())
+			fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
+			os.Exit(1)
+		}
+		defer unlock()
+	}
+
 	elog.Info(elog.MsgStarted, elog.Path, path, elog.LevelKey, elog.LevelName(lvl))
 	err := run(args[0], args[1:])
 	if err != nil {
@@ -89,6 +103,26 @@ func main() {
 		os.Exit(1)
 	}
 	elog.Info(elog.MsgStopped)
+}
+
+// singleton reports whether only one copy of this process may run, per SPEC
+// section 8. The scalable workers are left out on purpose: Kafka consumer
+// groups divide the partitions between copies of "work embed" and
+// "work archive", so locking them would stop them scaling.
+func singleton(args []string) bool {
+	switch args[0] {
+	case "read", "web":
+		return true
+	case "work":
+		if len(args) < 2 {
+			return false
+		}
+		switch args[1] {
+		case "cluster", "wikiwatch", "match":
+			return true
+		}
+	}
+	return false
 }
 
 // run dispatches to the named command. Each case will grow into loading
