@@ -70,3 +70,29 @@ func TestNames(t *testing.T) {
 		t.Errorf("Names() = %v, want pipeline order", got)
 	}
 }
+
+// One broker means replication factor 1; anything higher fails outright.
+func TestReplicasMatchTheBrokerCount(t *testing.T) {
+	for _, s := range Specs {
+		if s.Replicas != 1 {
+			t.Errorf("%s: Replicas = %d, want 1 while there is one broker", s.Name, s.Replicas)
+		}
+	}
+}
+
+func TestConfigsAreKafkaKeys(t *testing.T) {
+	events, _ := SpecFor(TopicEvents)
+	got := events.Configs()
+	if got[cfgCleanupPolicy] != "compact" {
+		t.Errorf("%s = %q, want compact", cfgCleanupPolicy, got[cfgCleanupPolicy])
+	}
+	if got[cfgRetentionMs] != "2592000000" {
+		t.Errorf("%s = %q, want 2592000000 (30 days)", cfgRetentionMs, got[cfgRetentionMs])
+	}
+	// Partitions and Replicas are CreateTopics arguments, not configs.
+	for _, k := range []string{"partitions", "num.partitions", "replication.factor"} {
+		if _, ok := got[k]; ok {
+			t.Errorf("Configs() must not carry %q", k)
+		}
+	}
+}

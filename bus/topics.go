@@ -1,6 +1,9 @@
 package bus
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // Topic names. One topic carries exactly one message type, so a consumer
 // knows what to decode from what it subscribed to — there is no type tag on
@@ -22,12 +25,21 @@ const (
 // cannot spread one topic across more members than it has partitions.
 type Spec struct {
 	Name       string
-	Partitions int
+	Partitions int32
+	Replicas   int16 // 1: one broker. Must rise before this runs on a cluster.
 	Retention  time.Duration
 	Compact    bool   // keep the latest message per key instead of expiring
 	Key        string // what the partition key is, for the reader of this file
 	Producer   string // the subcommand that writes it
 }
+
+// Kafka topic configuration keys. Kafka carries topic configs as untyped
+// string pairs, and no Go client defines constants for them, so they are
+// named here once (Java's client has TopicConfig.* for the same strings).
+const (
+	cfgRetentionMs   = "retention.ms"
+	cfgCleanupPolicy = "cleanup.policy"
+)
 
 // Specs lists every topic embercast uses, in pipeline order. topics.sh is
 // generated from this, so the broker and the code cannot disagree.
@@ -37,12 +49,12 @@ type Spec struct {
 // (SPEC section 5). Retention on a compacted topic bounds how long a deleted
 // key's tombstone survives, not the events themselves.
 var Specs = []Spec{
-	{TopicPosts, 6, 3 * 24 * time.Hour, false, "author DID", "read bsky"},
-	{TopicEdits, 3, 3 * 24 * time.Hour, false, "page title", "read wiki"},
-	{TopicGdelt, 1, 7 * 24 * time.Hour, false, "GDELT event ID", "read gdelt"},
-	{TopicClusters, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster"},
-	{TopicSpikes, 1, 7 * 24 * time.Hour, false, "page title", "work wikiwatch"},
-	{TopicEvents, 1, 30 * 24 * time.Hour, true, "event ID", "work match"},
+	{TopicPosts, 6, 1, 3 * 24 * time.Hour, false, "author DID", "read bsky"},
+	{TopicEdits, 3, 1, 3 * 24 * time.Hour, false, "page title", "read wiki"},
+	{TopicGdelt, 1, 1, 7 * 24 * time.Hour, false, "GDELT event ID", "read gdelt"},
+	{TopicClusters, 1, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster"},
+	{TopicSpikes, 1, 1, 7 * 24 * time.Hour, false, "page title", "work wikiwatch"},
+	{TopicEvents, 1, 1, 30 * 24 * time.Hour, true, "event ID", "work match"},
 }
 
 // SpecFor returns the Spec for a topic name.
@@ -76,6 +88,15 @@ func (s Spec) CleanupPolicy() string {
 	return "delete"
 }
 
+// Configs renders the topic's Kafka configuration. Partitions and Replicas
+// are not here: CreateTopics takes those as typed arguments, not as configs.
+func (s Spec) Configs() map[string]string {
+	return map[string]string{
+		cfgRetentionMs:   strconv.FormatInt(s.RetentionMs(), 10),
+		cfgCleanupPolicy: s.CleanupPolicy(),
+	}
+}
+
 // Consumer groups. One group per job, named after the subcommand, so Kafka
 // tracks each job's offsets separately and two jobs reading the same topic do
 // not steal each other's messages.
@@ -88,7 +109,7 @@ const (
 	GroupWeb       = "embercast.web"
 )
 
-/* 
+/*
 ┌───────────────┬─────────────┬─────────────────┐
 │     Topic     │    Type     │   Defined in    │
 ├───────────────┼─────────────┼─────────────────┤

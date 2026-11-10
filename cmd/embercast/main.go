@@ -37,6 +37,8 @@ commands:
   web                      serve the Today page
   eval <...>               run an eval and write its report
   digest                   write the morning digest
+  topics <create|delete|list>
+                           manage the Kafka topics from bus.Specs
   version                  print the version and exit
 
 flags:
@@ -129,6 +131,8 @@ func singleton(args []string) bool {
 // config, starting /metrics and taking the runlock.
 func run(cmd string, args []string) error {
 	switch cmd {
+	case "topics":
+		return topics(args)
 	case "read", "work", "web", "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:

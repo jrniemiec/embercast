@@ -3,6 +3,8 @@ BINARY := embercast
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS ?= -X main.buildVersion=$(VERSION)
 
+.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics
+
 build:
 	@mkdir -p bin
 	$(GO) build -ldflags '$(LDFLAGS)' -o ./bin/$(BINARY) ./cmd/embercast
@@ -11,6 +13,8 @@ test:
 	$(GO) test ./...
 fmt:
 	@$(GO) fmt ./...
+vet:
+	@$(GO) vet ./...
 
 install-services:
 	brew bundle install --no-upgrade --file=./deploy/Brewfile
@@ -23,9 +27,19 @@ down-services:
 ps-services:
 	@brew services list | grep -E 'kafka|prometheus|grafana' || true
 
+topics: build
+	bin/$(BINARY) topics create
+
+topics-list: build
+	@bin/$(BINARY) topics list
+
 up: up-services
-	@sleep 5
-	@echo "TODO: create topics"
+	@echo "waiting for Kafka..."
+	@for i in $$(seq 1 30); do \
+		nc -z localhost 9092 2>/dev/null && break; \
+		sleep 1; \
+	done
+	make topics
 
 down: down-services
 
