@@ -36,7 +36,8 @@ const (
 	readTimeout  = 30 * time.Second // silence this long means the connection is dead
 	firstRetry   = time.Second
 	maxRetry     = time.Minute
-	healthyAfter = time.Minute // a connection up this long resets the retry delay
+	healthyAfter = time.Minute      // a connection up this long resets the retry delay
+	maxHole      = 10 * time.Second // a resume skipping more than this of the stream lost data
 	statsEvery   = time.Minute
 )
 
@@ -57,16 +58,18 @@ type Bsky struct {
 	retry time.Duration // first reconnect delay; firstRetry when zero (tests shorten it)
 }
 
-// Emit receives each post that passed the filter, with the cursor of its
-// Jetstream event. The caller saves the cursor once the post is safely written, and
-// passes it back to Run after a restart.
-type Emit func(p bus.Post, cursor int64) error
+// Emit receives each post that passed the filter, with the cursor and
+// time_us of its Jetstream event. The caller saves both once the post is
+// safely written, and passes them back to Run after a restart.
+type Emit func(p bus.Post, cursor, timeUS int64) error
 
 // Run reads posts from cursor onwards — 0 means the live edge — and calls
-// emit for each one, reconnecting whenever the connection drops. It returns
-// nil when ctx is cancelled, and the error when emit fails: a sink that
-// cannot write is not fixed by reconnecting.
-func (b *Bsky) Run(ctx context.Context, cursor int64, emit Emit) error {
+// emit for each one, reconnecting whenever the connection drops. timeUS is
+// the saved cursor's time_us, 0 if unknown; it is compared with the first
+// event after the cursor to detect data lost past the replay window. Run
+// returns nil when ctx is cancelled, and the error when emit fails: a sink
+// that cannot write is not fixed by reconnecting.
+func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 	log := elog.Default().With(elog.Source, "bsky")
 	st := newStats()
 	defer st.write(log)
@@ -79,18 +82,19 @@ func (b *Bsky) Run(ctx context.Context, cursor int64, emit Emit) error {
 	if lang == "" {
 		lang = "en"
 	}
+	pos := position{cursor, timeUS}
 	delay := first
 	for {
 		started := time.Now()
-		c, _, err := websocket.Dial(ctx, b.endpoint(cursor), nil)
+		c, _, err := websocket.Dial(ctx, b.endpoint(pos.cursor), nil)
 		if err != nil {
 			err = fmt.Errorf("dial: %w", err)
 		} else {
 			c.SetReadLimit(1 << 20) // the default 32 KB is smaller than some posts with embeds
-			if cursor == 0 {
+			if pos.cursor == 0 {
 				log.Info(elog.MsgConnected, elog.Cursor, "live")
 			}
-			err = readLoop(ctx, c, lang, &cursor, emit, log, st)
+			err = readLoop(ctx, c, lang, &pos, emit, log, st)
 			c.CloseNow()
 		}
 		if ctx.Err() != nil {
@@ -104,7 +108,7 @@ func (b *Bsky) Run(ctx context.Context, cursor int64, emit Emit) error {
 		if time.Since(started) >= healthyAfter {
 			delay = first
 		}
-		log.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, cursor)
+		log.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.cursor)
 		log.Info(elog.MsgReconnecting, "in", delay.String())
 		select {
 		case <-ctx.Done():
@@ -120,11 +124,16 @@ type sinkError struct{ err error }
 
 func (e sinkError) Error() string { return "emit: " + e.err.Error() }
 
-// readLoop reads events from one connection until it fails. *cursor
-// advances past every event read, kept or dropped, so a reconnect does not
-// re-read events the filter already rejected.
-func readLoop(ctx context.Context, c *websocket.Conn, lang string, cursor *int64, emit Emit, log *elog.Logger, st *stats) error {
-	resuming := *cursor != 0
+// position is the last event read: where a reconnect resumes.
+type position struct {
+	cursor, timeUS int64
+}
+
+// readLoop reads events from one connection until it fails. *pos advances
+// past every event read, kept or dropped, so a reconnect does not re-read
+// events the filter already rejected.
+func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position, emit Emit, log *elog.Logger, st *stats) error {
+	resuming := pos.cursor != 0
 	for {
 		rctx, cancel := context.WithTimeout(ctx, readTimeout)
 		_, data, err := c.Read(rctx)
@@ -139,14 +148,11 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, cursor *int64
 			continue
 		}
 		// Resuming at N re-sends event N, which was handled last time.
-		if ev.Cursor <= *cursor {
+		if ev.Cursor <= pos.cursor {
 			continue
 		}
 		if resuming {
-			// How far behind live the stream picks up again: seconds after
-			// a clean restart, hours after the laptop slept.
-			log.Info(elog.MsgResumed, elog.Cursor, *cursor,
-				elog.Gap, time.Since(time.UnixMicro(ev.TimeUS)).Round(time.Second).String())
+			logResumed(log, *pos, ev.TimeUS)
 			resuming = false
 		}
 
@@ -155,7 +161,7 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, cursor *int64
 		if reason != "" {
 			st.drop(reason)
 		} else {
-			if err := emit(p, ev.Cursor); err != nil {
+			if err := emit(p, ev.Cursor, ev.TimeUS); err != nil {
 				return sinkError{err}
 			}
 			st.kept++
@@ -163,12 +169,32 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, cursor *int64
 				st.clamped++
 			}
 		}
-		*cursor = ev.Cursor
+		*pos = position{ev.Cursor, ev.TimeUS}
 
 		if time.Since(st.since) >= statsEvery {
 			st.write(log)
 		}
 	}
+}
+
+// logResumed reports the first event after a resume. Gap is how far behind
+// live the stream picks up again: seconds after a clean restart, hours after
+// the laptop slept. Lost is the stretch of stream skipped between the cursor
+// and that event: near zero within the replay window, and the size of the
+// hole when the cursor had already fallen out of it.
+func logResumed(log *elog.Logger, pos position, firstUS int64) {
+	gap := time.Since(time.UnixMicro(firstUS)).Round(time.Second)
+	if pos.timeUS == 0 {
+		log.Info(elog.MsgResumed, elog.Cursor, pos.cursor, elog.Gap, gap.String())
+		return
+	}
+	lost := time.UnixMicro(firstUS).Sub(time.UnixMicro(pos.timeUS)).Round(time.Second)
+	args := []any{elog.Cursor, pos.cursor, elog.Gap, gap.String(), elog.Lost, lost.String()}
+	if lost > maxHole {
+		log.Warn(elog.MsgResumed, args...)
+		return
+	}
+	log.Info(elog.MsgResumed, args...)
 }
 
 func (b *Bsky) endpoint(cursor int64) string {

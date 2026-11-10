@@ -98,7 +98,7 @@ func main() {
 	}
 
 	elog.Info(elog.MsgStarted, elog.Path, path, elog.LevelKey, elog.LevelName(lvl))
-	err := run(args[0], args[1:])
+	err := run(args[0], args[1:], *runDir)
 	if err != nil {
 		elog.Error(elog.MsgStopped, elog.Err, err.Error())
 		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
@@ -145,12 +145,12 @@ func singleton(args []string) bool {
 
 // run dispatches to the named command. Each case will grow into loading
 // config, starting /metrics and taking the runlock.
-func run(cmd string, args []string) error {
+func run(cmd string, args []string, runDir string) error {
 	switch cmd {
 	case "topics":
 		return topics(args)
 	case "read":
-		return read(args)
+		return read(args, runDir)
 	case "work", "web", "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:

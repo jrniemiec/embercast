@@ -86,7 +86,8 @@ const (
 	Key     = "key"    // partition key
 	Offset  = "offset"
 	Lag     = "lag"
-	Gap     = "gap" // how long a reader was disconnected
+	Gap     = "gap"  // how long a reader was disconnected
+	Lost    = "lost" // stream time skipped on resume; above seconds means data is gone
 	Cursor  = "cursor"
 	Count   = "count"
 	Dropped = "dropped"

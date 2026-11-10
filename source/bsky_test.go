@@ -226,7 +226,7 @@ func TestRunResumesWithoutDuplicates(t *testing.T) {
 
 	var got []int64
 	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), retry: time.Millisecond}
-	err := b.Run(ctx, 0, func(_ bus.Post, cursor int64) error {
+	err := b.Run(ctx, 0, 0, func(_ bus.Post, cursor, _ int64) error {
 		got = append(got, cursor)
 		if cursor == 13 {
 			cancel()
@@ -257,7 +257,7 @@ func TestRunStopsWhenEmitFails(t *testing.T) {
 
 	full := errors.New("disk full")
 	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), retry: time.Millisecond}
-	err := b.Run(ctx, 0, func(bus.Post, int64) error { return full })
+	err := b.Run(ctx, 0, 0, func(bus.Post, int64, int64) error { return full })
 	if !errors.Is(err, full) {
 		t.Fatalf("Run = %v, want the emit error", err)
 	}
