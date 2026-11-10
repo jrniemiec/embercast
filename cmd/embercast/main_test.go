@@ -29,3 +29,21 @@ func TestSingleton(t *testing.T) {
 		}
 	}
 }
+
+func TestComponentNameIgnoresFlags(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"read", "bsky"}, "read bsky"},
+		{[]string{"read", "bsky", "-lang", "pl"}, "read bsky"},
+		{[]string{"topics", "create", "--dry-run"}, "topics create"},
+		{[]string{"topics", "--dry-run"}, "topics"},
+		{[]string{"web"}, "web"},
+	}
+	for _, tt := range tests {
+		if got := componentName(tt.args); got != tt.want {
+			t.Errorf("componentName(%q) = %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}

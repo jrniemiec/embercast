@@ -77,7 +77,7 @@ func main() {
 
 	// One log file per process, named after the job it runs, so two processes
 	// never share one: "read bsky" -> local/logs/read-bsky.jsonl.
-	component := strings.Join(args, " ")
+	component := componentName(args)
 	path := filepath.Join(*logDir, strings.ReplaceAll(component, " ", "-")+".jsonl")
 	if err := os.MkdirAll(*logDir, 0o755); err != nil {
 		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
@@ -107,6 +107,22 @@ func main() {
 	elog.Info(elog.MsgStopped)
 }
 
+// componentName is the process's name: the command words before the first
+// flag, so "read bsky -lang pl" is still "read bsky". Flags must not change
+// it — the name picks the log file and the runlock, and a second reader with
+// a different flag would otherwise get a lock of its own and run alongside
+// the first.
+func componentName(args []string) string {
+	var words []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			break
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
+}
+
 // singleton reports whether only one copy of this process may run, per SPEC
 // section 8. The scalable workers are left out on purpose: Kafka consumer
 // groups divide the partitions between copies of "work embed" and
@@ -133,7 +149,9 @@ func run(cmd string, args []string) error {
 	switch cmd {
 	case "topics":
 		return topics(args)
-	case "read", "work", "web", "eval", "digest":
+	case "read":
+		return read(args)
+	case "work", "web", "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:
 		flag.Usage()
