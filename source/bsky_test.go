@@ -76,7 +76,7 @@ func TestToPostFilter(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, drop, _ := toPost(decode(t, tc.event), "en")
+			_, drop, _ := toPost(decode(t, tc.event), "en", DefaultMinRunes)
 			if drop != tc.drop {
 				t.Errorf("drop = %q, want %q", drop, tc.drop)
 			}
@@ -110,7 +110,7 @@ func TestToPostFields(t *testing.T) {
 		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3abc",
 		"record":{"text":"  `+longText+`  ","createdAt":"2026-11-10T17:58:22.408Z","langs":["en"],
 		"reply":{"parent":{"uri":"at://did:plc:b/app.bsky.feed.post/3xyz"},"root":{"uri":"at://did:plc:b/app.bsky.feed.post/3xyz"}}}}}`)
-	p, drop, clamped := toPost(ev, "en")
+	p, drop, clamped := toPost(ev, "en", DefaultMinRunes)
 	if drop != "" || clamped {
 		t.Fatalf("drop = %q, clamped = %v", drop, clamped)
 	}
@@ -225,7 +225,7 @@ func TestRunResumesWithoutDuplicates(t *testing.T) {
 	defer cancel()
 
 	var got []int64
-	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), retry: time.Millisecond}
+	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), FirstRetry: time.Millisecond}
 	err := b.Run(ctx, 0, 0, func(_ bus.Post, cursor, _ int64) error {
 		got = append(got, cursor)
 		if cursor == 13 {
@@ -256,7 +256,7 @@ func TestRunStopsWhenEmitFails(t *testing.T) {
 	defer cancel()
 
 	full := errors.New("disk full")
-	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), retry: time.Millisecond}
+	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), FirstRetry: time.Millisecond}
 	err := b.Run(ctx, 0, 0, func(bus.Post, int64, int64) error { return full })
 	if !errors.Is(err, full) {
 		t.Fatalf("Run = %v, want the emit error", err)

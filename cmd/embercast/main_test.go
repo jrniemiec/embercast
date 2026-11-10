@@ -2,8 +2,12 @@ package main
 
 import (
 	"flag"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/jrniemiec/embercast/internal/config"
 )
 
 func TestSingleton(t *testing.T) {
@@ -73,5 +77,17 @@ func TestGlobalArgsAnywhere(t *testing.T) {
 		if !slices.Equal(global, tt.global) || !slices.Equal(rest, tt.rest) {
 			t.Errorf("globalArgs(%q) = %q, %q; want %q, %q", tt.args, global, rest, tt.global, tt.rest)
 		}
+	}
+}
+
+func TestLoadConfigMissingFile(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "embercast.jsonc")
+
+	cfg, from, err := loadConfig(missing, false)
+	if err != nil || from != "" || !reflect.DeepEqual(cfg, config.Default()) {
+		t.Errorf("default path missing: got from=%q err=%v, want defaults and no error", from, err)
+	}
+	if _, _, err := loadConfig(missing, true); err == nil {
+		t.Error("-config missing: got no error")
 	}
 }

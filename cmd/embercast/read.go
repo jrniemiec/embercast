@@ -12,22 +12,27 @@ import (
 	"time"
 
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/internal/config"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/source"
 )
 
+// readUsage is filled in with the config in effect, so the help shows the
+// values this run would use: lang, min_runes, checkpoint_every, the cursor
+// path, lost_warn.
 const readUsage = `usage: embercast read bsky [flags]
 
-Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping
-English posts by default (-lang) of at least 32 characters.
+Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping posts
+declared as %q (-lang) of at least %d characters (bsky.min_runes).
 
 With -sink=file (the default), posts are appended to one JSONL file per UTC
-day under -dir. Every 5 s, and on Ctrl-C, the file is flushed and fsynced,
-then the cursor is saved to local/run/bsky.cursor (-run-dir). A restart
-resumes from it:
+day under -dir. Every %s (bsky.checkpoint_every), and on Ctrl-C, the file is
+flushed and fsynced, then the cursor is saved to %s (-run-dir).
+A restart resumes from it:
   cursor loaded    at startup: the cursor and its age, or cursor=none
   source resumed   on the first event: gap (how far behind live) and lost
-                   (stream skipped); lost above 10 s is a WARN, data is gone
+                   (stream skipped); lost above %s (bsky.lost_warn) is a
+                   WARN, data is gone
 Within Jetstream's ~38 h replay window nothing is lost. Posts written after
 the last save are written again on restart; duplicates are removed
 downstream by URI.
@@ -37,9 +42,13 @@ starts at the live edge and never reads or writes the cursor, so watching
 the stream cannot move the archive's position.
 
 Nothing per post is logged below -log-level trace; at trace every post is
-logged as "item read" or "item dropped by filter" with the reason.
+logged as "item read" or "item dropped by filter" with the reason, until
+log.trace_auto_off (%s) drops the level back to info.
 
-flags:
+The other bsky.* settings (url, timeouts, retries) are in the config file;
+embercast config | jq .bsky shows them.
+
+flags (defaults from the config):
 `
 
 const readExamples = `
@@ -62,7 +71,7 @@ examples:
 //	embercast read bsky
 //	embercast read bsky -sink=stdout | jq -r .text
 //	embercast read bsky -sink=stdout -lang pl
-func read(args []string, runDir string) error {
+func read(args []string, cfg config.Config) error {
 	// The source comes before the flags, so it is taken off the front.
 	src := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -70,11 +79,13 @@ func read(args []string, runDir string) error {
 	}
 
 	fs := flag.NewFlagSet("read bsky", flag.ContinueOnError)
-	lang := fs.String("lang", "en", "declared post language to keep (BCP 47, e.g. en, pl); regions match too")
+	lang := fs.String("lang", cfg.Bsky.Lang, "declared post language to keep (BCP 47, e.g. en, pl); regions match too (bsky.lang)")
 	sinkName := fs.String("sink", "file", "where posts go: file|stdout")
-	dir := fs.String("dir", filepath.Join("local", "data", "raw", "bsky"), "directory for the file sink")
+	dir := fs.String("dir", cfg.Bsky.Dir, "directory for the file sink (bsky.dir)")
+	path := filepath.Join(cfg.Paths.RunDir, "bsky.cursor")
 	fs.Usage = func() {
-		fmt.Fprint(os.Stderr, readUsage)
+		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes, cfg.Bsky.CheckpointEvery,
+			path, cfg.Bsky.LostWarn, cfg.Log.TraceAutoOff)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, readExamples)
 	}
@@ -92,7 +103,11 @@ func read(args []string, runDir string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	b := &source.Bsky{Lang: *lang}
+	if *lang == "" {
+		return fmt.Errorf("read bsky: -lang is empty")
+	}
+	b := cfg.Bsky.Source()
+	b.Lang = *lang
 	switch *sinkName {
 	case "stdout":
 		sink := source.NewStdoutSink()
@@ -111,7 +126,6 @@ func read(args []string, runDir string) error {
 	}
 	defer sink.Close()
 
-	path := filepath.Join(runDir, "bsky.cursor")
 	cur, err := source.LoadBskyCursor(path)
 	if err != nil {
 		return err
@@ -124,7 +138,11 @@ func read(args []string, runDir string) error {
 		elog.Info(elog.MsgCursorLoaded, elog.Cursor, cur.Cursor, elog.Path, path,
 			"age", time.Since(time.UnixMicro(cur.TimeUS)).Round(time.Second).String())
 	}
-	cp := &source.Checkpointer{Sink: sink, Save: func() error { return cur.Save(path) }}
+	cp := &source.Checkpointer{
+		Sink:  sink,
+		Save:  func() error { return cur.Save(path) },
+		Every: cfg.Bsky.CheckpointEvery.D(),
+	}
 
 	err = b.Run(ctx, cur.Cursor, cur.TimeUS, func(p bus.Post, cursor, timeUS int64) error {
 		if err := sink.Write(p); err != nil {

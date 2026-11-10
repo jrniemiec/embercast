@@ -1,0 +1,55 @@
+// embercast config: every key at its built-in default.
+//
+//   cp examples/config/embercast.jsonc local/config/embercast.jsonc
+//
+// Keep only the keys you change; a missing key keeps its default, and an
+// unknown key is an error. Flags override this file: -log-level, -log-dir,
+// -run-dir, and each command's own (read bsky -lang, -dir; topics -brokers).
+// `embercast config` prints what a run would actually use.
+//
+// Paths are relative to the working directory. Durations are Go duration
+// strings: "500ms", "5s", "15m", "1h".
+{
+  "paths": {
+    "log_dir": "local/logs", // local/logs/<command>.jsonl, e.g. read-bsky.jsonl
+    "run_dir": "local/run",  // locks and cursors; must be a local disk
+  },
+
+  "log": {
+    "level": "info", // trace|debug|info|warn|error
+    "max_mb": 50,    // rotate the log at this size
+    "backups": 5,    // rotated files kept, compressed
+    "max_days": 30,  // rotated files deleted after this many days
+
+    // A trace level drops back to info after this long, so trace left on by
+    // hand cannot fill the disk overnight. "0s" never does.
+    "trace_auto_off": "15m0s",
+    // Keep 1 in N per-item trace lines ("item read", "item dropped by filter").
+    "trace_every": 1,
+  },
+
+  "kafka": {
+    "brokers": ["localhost:9092"],
+  },
+
+  "bsky": {
+    "dir": "local/data/raw/bsky", // the file sink: YYYY-MM-DD.jsonl per UTC day
+    "url": "wss://jetstream1.us-east.bsky.network/subscribe",
+    "lang": "en",                  // declared language to keep; "en" also keeps en-US, en-GB
+    "min_runes": 32,               // shorter posts rarely say what happened
+
+    "read_timeout": "30s",  // silence this long means the connection is dead
+    "first_retry": "1s",    // first reconnect delay; doubles up to max_retry
+    "max_retry": "1m0s",
+    "healthy_after": "1m0s", // a connection up this long resets the retry delay
+
+    // A resume that skipped more than this of the stream lost data, and logs
+    // "source resumed" at WARN instead of INFO.
+    "lost_warn": "10s",
+    "stats_every": "1m0s", // the "stats" log line
+
+    // Flush and fsync the sink, then save the cursor, this often. It is the
+    // most a crash can make a restart write again.
+    "checkpoint_every": "5s",
+  },
+}

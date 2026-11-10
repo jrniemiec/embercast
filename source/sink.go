@@ -173,6 +173,10 @@ func (s *StdoutSink) Flush() error { return nil }
 
 func (s *StdoutSink) Close() error { return nil }
 
+// DefaultCheckpointEvery is how often a Checkpointer flushes and saves: the
+// most a crash can make a restart write again.
+const DefaultCheckpointEvery = 5 * time.Second
+
 // Checkpointer enforces the one ordering rule between a sink and a cursor:
 // the cursor is saved only after Flush has made everything before it
 // durable. Saving first would let a crash leave the cursor ahead of the
@@ -184,7 +188,7 @@ func (s *StdoutSink) Close() error { return nil }
 type Checkpointer struct {
 	Sink  Sink
 	Save  func() error
-	Every time.Duration // how often Maybe checkpoints; 5 s when zero
+	Every time.Duration // how often Maybe checkpoints; DefaultCheckpointEvery when zero
 
 	last time.Time
 }
@@ -194,7 +198,7 @@ type Checkpointer struct {
 func (c *Checkpointer) Maybe() error {
 	every := c.Every
 	if every == 0 {
-		every = 5 * time.Second
+		every = DefaultCheckpointEvery
 	}
 	if time.Since(c.last) < every {
 		return nil

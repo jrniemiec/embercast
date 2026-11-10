@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/internal/config"
 	"github.com/twmb/franz-go/pkg/kadm"
 )
 
@@ -32,10 +33,10 @@ flags:
 
 // topics manages the Kafka topics from bus.Specs, so the broker and the code
 // cannot disagree about partitions, retention or compaction.
-func topics(args []string) error {
+func topics(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("topics", flag.ContinueOnError)
 	var (
-		brokers = fs.String("brokers", "localhost:9092", "comma-separated Kafka brokers")
+		brokers = fs.String("brokers", strings.Join(cfg.Kafka.Brokers, ","), "comma-separated Kafka brokers (kafka.brokers)")
 		dryRun  = fs.Bool("dry-run", false, "create: ask the broker to validate without creating anything")
 	)
 	fs.Usage = func() {

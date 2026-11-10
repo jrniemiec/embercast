@@ -28,18 +28,23 @@ import (
 // starts at the oldest event Jetstream still has.
 const JetstreamURL = "wss://jetstream1.us-east.bsky.network/subscribe"
 
-// Filter thresholds and timings. Starting values: the stats line counts every
-// drop by reason, so these get tuned from a night of data, not guessed.
+// Defaults for the Bsky fields, which the config file can change. Starting
+// values: the stats line counts every drop by reason, so these get tuned from
+// a night of data, not guessed.
 const (
-	minRunes     = 32               // shorter posts rarely say what happened
-	maxSkew      = time.Hour        // createdAt further than this from arrival is not trusted
-	readTimeout  = 30 * time.Second // silence this long means the connection is dead
-	firstRetry   = time.Second
-	maxRetry     = time.Minute
-	healthyAfter = time.Minute      // a connection up this long resets the retry delay
-	maxHole      = 10 * time.Second // a resume skipping more than this of the stream lost data
-	statsEvery   = time.Minute
+	DefaultLang         = "en"
+	DefaultMinRunes     = 32               // shorter posts rarely say what happened
+	DefaultReadTimeout  = 30 * time.Second // silence this long means the connection is dead
+	DefaultFirstRetry   = time.Second
+	DefaultMaxRetry     = time.Minute
+	DefaultHealthyAfter = time.Minute      // a connection up this long resets the retry delay
+	DefaultLostWarn     = 10 * time.Second // a resume skipping more than this of the stream lost data
+	DefaultStatsEvery   = time.Minute
 )
+
+// maxSkew is how far createdAt may be from arrival before it is not trusted.
+// Not configurable: it guards the time windows downstream, not this reader.
+const maxSkew = time.Hour
 
 // Drop reasons, as they appear in the stats line.
 const (
@@ -50,12 +55,50 @@ const (
 	dropShort     = "too short"
 )
 
-// Bsky reads Bluesky posts from Jetstream.
+// Bsky reads Bluesky posts from Jetstream. Every zero field takes its
+// default: JetstreamURL, or the Default constant of the same name.
 type Bsky struct {
-	URL  string // JetstreamURL when empty
-	Lang string // the declared language to keep, "en" when empty; "en" also keeps "en-US", "en-GB"
+	URL          string
+	Lang         string        // the declared language to keep; "en" also keeps "en-US", "en-GB"
+	MinRunes     int           // shorter posts are dropped
+	ReadTimeout  time.Duration // silence this long means the connection is dead
+	FirstRetry   time.Duration // the first reconnect delay; it doubles up to MaxRetry
+	MaxRetry     time.Duration
+	HealthyAfter time.Duration // a connection up this long resets the retry delay
+	LostWarn     time.Duration // a resume losing more than this logs a WARN
+	StatsEvery   time.Duration // how often the stats line is written
+}
 
-	retry time.Duration // first reconnect delay; firstRetry when zero (tests shorten it)
+// withDefaults returns b with every zero field set to its default.
+func (b Bsky) withDefaults() Bsky {
+	if b.URL == "" {
+		b.URL = JetstreamURL
+	}
+	if b.Lang == "" {
+		b.Lang = DefaultLang
+	}
+	if b.MinRunes == 0 {
+		b.MinRunes = DefaultMinRunes
+	}
+	if b.ReadTimeout == 0 {
+		b.ReadTimeout = DefaultReadTimeout
+	}
+	if b.FirstRetry == 0 {
+		b.FirstRetry = DefaultFirstRetry
+	}
+	if b.MaxRetry == 0 {
+		b.MaxRetry = DefaultMaxRetry
+	}
+	if b.HealthyAfter == 0 {
+		b.HealthyAfter = DefaultHealthyAfter
+	}
+	if b.LostWarn == 0 {
+		b.LostWarn = DefaultLostWarn
+	}
+	if b.StatsEvery == 0 {
+		b.StatsEvery = DefaultStatsEvery
+	}
+	return b
 }
 
 // Emit receives each post that passed the filter, with the cursor and
@@ -74,19 +117,12 @@ func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 	st := newStats()
 	defer st.write(log)
 
-	first := b.retry
-	if first == 0 {
-		first = firstRetry
-	}
-	lang := b.Lang
-	if lang == "" {
-		lang = "en"
-	}
+	cfg := b.withDefaults()
 	pos := position{cursor, timeUS}
-	delay := first
+	delay := cfg.FirstRetry
 	for {
 		started := time.Now()
-		c, _, err := websocket.Dial(ctx, b.endpoint(pos.cursor), nil)
+		c, _, err := websocket.Dial(ctx, cfg.endpoint(pos.cursor), nil)
 		if err != nil {
 			err = fmt.Errorf("dial: %w", err)
 		} else {
@@ -94,7 +130,7 @@ func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 			if pos.cursor == 0 {
 				log.Info(elog.MsgConnected, elog.Cursor, "live")
 			}
-			err = readLoop(ctx, c, lang, &pos, emit, log, st)
+			err = readLoop(ctx, c, &cfg, &pos, emit, log, st)
 			c.CloseNow()
 		}
 		if ctx.Err() != nil {
@@ -105,8 +141,8 @@ func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 			return se.err
 		}
 
-		if time.Since(started) >= healthyAfter {
-			delay = first
+		if time.Since(started) >= cfg.HealthyAfter {
+			delay = cfg.FirstRetry
 		}
 		log.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.cursor)
 		log.Info(elog.MsgReconnecting, "in", delay.String())
@@ -115,7 +151,7 @@ func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 			return nil
 		case <-time.After(delay):
 		}
-		delay = min(2*delay, maxRetry)
+		delay = min(2*delay, cfg.MaxRetry)
 	}
 }
 
@@ -131,11 +167,11 @@ type position struct {
 
 // readLoop reads events from one connection until it fails. *pos advances
 // past every event read, kept or dropped, so a reconnect does not re-read
-// events the filter already rejected.
-func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position, emit Emit, log *elog.Logger, st *stats) error {
+// events the filter already rejected. b has its defaults filled in.
+func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, emit Emit, log *elog.Logger, st *stats) error {
 	resuming := pos.cursor != 0
 	for {
-		rctx, cancel := context.WithTimeout(ctx, readTimeout)
+		rctx, cancel := context.WithTimeout(ctx, b.ReadTimeout)
 		_, data, err := c.Read(rctx)
 		cancel()
 		if err != nil {
@@ -152,12 +188,12 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position
 			continue
 		}
 		if resuming {
-			logResumed(log, *pos, ev.TimeUS)
+			logResumed(log, *pos, ev.TimeUS, b.LostWarn)
 			resuming = false
 		}
 
 		st.read++
-		p, reason, clamped := toPost(ev, lang)
+		p, reason, clamped := toPost(ev, b.Lang, b.MinRunes)
 		if reason != "" {
 			st.drop(reason)
 			if elog.IsTrace() {
@@ -178,7 +214,7 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position
 		}
 		*pos = position{ev.Cursor, ev.TimeUS}
 
-		if time.Since(st.since) >= statsEvery {
+		if time.Since(st.since) >= b.StatsEvery {
 			st.write(log)
 		}
 	}
@@ -188,8 +224,9 @@ func readLoop(ctx context.Context, c *websocket.Conn, lang string, pos *position
 // live the stream picks up again: seconds after a clean restart, hours after
 // the laptop slept. Lost is the stretch of stream skipped between the cursor
 // and that event: near zero within the replay window, and the size of the
-// hole when the cursor had already fallen out of it.
-func logResumed(log *elog.Logger, pos position, firstUS int64) {
+// hole when the cursor had already fallen out of it. Lost above lostWarn is a
+// WARN.
+func logResumed(log *elog.Logger, pos position, firstUS int64, lostWarn time.Duration) {
 	gap := time.Since(time.UnixMicro(firstUS)).Round(time.Second)
 	if pos.timeUS == 0 {
 		log.Info(elog.MsgResumed, elog.Cursor, pos.cursor, elog.Gap, gap.String())
@@ -197,7 +234,7 @@ func logResumed(log *elog.Logger, pos position, firstUS int64) {
 	}
 	lost := time.UnixMicro(firstUS).Sub(time.UnixMicro(pos.timeUS)).Round(time.Second)
 	args := []any{elog.Cursor, pos.cursor, elog.Gap, gap.String(), elog.Lost, lost.String()}
-	if lost > maxHole {
+	if lost > lostWarn {
 		log.Warn(elog.MsgResumed, args...)
 		return
 	}
@@ -249,7 +286,8 @@ type record struct {
 
 // toPost applies the filter and builds the post. It returns the drop reason
 // when the event is rejected, and clamped when createdAt was not trusted.
-func toPost(ev jetstreamEvent, lang string) (p bus.Post, drop string, clamped bool) {
+// Posts shorter than minRunes are dropped.
+func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop string, clamped bool) {
 	if ev.Kind != "commit" || ev.Commit == nil || ev.Commit.Operation != "create" || ev.Commit.Record == nil {
 		return bus.Post{}, dropNotCreate, false
 	}
