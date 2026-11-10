@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +18,36 @@ import (
 
 const readUsage = `usage: embercast read bsky [flags]
 
+Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping
+English posts by default (-lang) of at least 32 characters.
+
+With -sink=file (the default), posts are appended to one JSONL file per UTC
+day under -dir. Every 5 s, and on Ctrl-C, the file is flushed and fsynced,
+then the cursor is saved to local/run/bsky.cursor (-run-dir). A restart
+resumes from it:
+  cursor loaded    at startup: the cursor and its age, or cursor=none
+  source resumed   on the first event: gap (how far behind live) and lost
+                   (stream skipped); lost above 10 s is a WARN, data is gone
+Within Jetstream's ~38 h replay window nothing is lost. Posts written after
+the last save are written again on restart; duplicates are removed
+downstream by URI.
+
+With -sink=stdout, posts are printed as JSON lines as they arrive. It
+starts at the live edge and never reads or writes the cursor, so watching
+the stream cannot move the archive's position.
+
+Nothing per post is logged below -log-level trace; at trace every post is
+logged as "item read" or "item dropped by filter" with the reason.
+
 flags:
+`
+
+const readExamples = `
+examples:
+  embercast read bsky
+  embercast read bsky -sink=stdout | jq -r .text
+  embercast read bsky -sink=stdout -lang pl
+  embercast read bsky -v -log-level trace 2>&1 >/dev/null | jq .
 `
 
 // read runs a source reader until Ctrl-C or SIGTERM.
@@ -33,11 +63,10 @@ flags:
 //	embercast read bsky -sink=stdout | jq -r .text
 //	embercast read bsky -sink=stdout -lang pl
 func read(args []string, runDir string) error {
-	if len(args) == 0 {
-		return fmt.Errorf("read: name a source: bsky")
-	}
-	if args[0] != "bsky" {
-		return fmt.Errorf("read %s: not implemented yet", args[0])
+	// The source comes before the flags, so it is taken off the front.
+	src := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		src, args = args[0], args[1:]
 	}
 
 	fs := flag.NewFlagSet("read bsky", flag.ContinueOnError)
@@ -47,9 +76,17 @@ func read(args []string, runDir string) error {
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, readUsage)
 		fs.PrintDefaults()
+		fmt.Fprint(os.Stderr, readExamples)
 	}
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	switch src {
+	case "bsky":
+	case "":
+		return fmt.Errorf("read: name a source: bsky")
+	default:
+		return fmt.Errorf("read %s: not implemented yet", src)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"flag"
+	"slices"
+	"testing"
+)
 
 func TestSingleton(t *testing.T) {
 	tests := []struct {
@@ -44,6 +48,30 @@ func TestComponentNameIgnoresFlags(t *testing.T) {
 	for _, tt := range tests {
 		if got := componentName(tt.args); got != tt.want {
 			t.Errorf("componentName(%q) = %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestGlobalArgsAnywhere(t *testing.T) {
+	fs := flag.NewFlagSet("embercast", flag.ContinueOnError)
+	fs.Bool("v", false, "")
+	fs.String("log-level", "info", "")
+
+	tests := []struct {
+		args         []string
+		global, rest []string
+	}{
+		{[]string{"-v", "read", "bsky"}, []string{"-v"}, []string{"read", "bsky"}},
+		{[]string{"read", "bsky", "-v", "-lang", "pl"}, []string{"-v"}, []string{"read", "bsky", "-lang", "pl"}},
+		{[]string{"read", "bsky", "--log-level", "trace", "-sink=stdout"}, []string{"--log-level", "trace"}, []string{"read", "bsky", "-sink=stdout"}},
+		{[]string{"read", "bsky", "-log-level=TRACE"}, []string{"-log-level=TRACE"}, []string{"read", "bsky"}},
+		// After "--" nothing is global.
+		{[]string{"read", "--", "-v"}, nil, []string{"read", "--", "-v"}},
+	}
+	for _, tt := range tests {
+		global, rest := globalArgs(fs, tt.args)
+		if !slices.Equal(global, tt.global) || !slices.Equal(rest, tt.rest) {
+			t.Errorf("globalArgs(%q) = %q, %q; want %q, %q", tt.args, global, rest, tt.global, tt.rest)
 		}
 	}
 }
