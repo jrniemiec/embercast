@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/jrniemiec/embercast/bus"
 	"github.com/jrniemiec/embercast/internal/elog"
@@ -77,6 +78,14 @@ func read(args []string, runDir string) error {
 	cur, err := source.LoadBskyCursor(path)
 	if err != nil {
 		return err
+	}
+	// Says at startup whether this run resumes, before any connection is
+	// tried; "none" means no saved cursor, so the run starts at the live edge.
+	if cur.Cursor == 0 {
+		elog.Info(elog.MsgCursorLoaded, elog.Cursor, "none", elog.Path, path)
+	} else {
+		elog.Info(elog.MsgCursorLoaded, elog.Cursor, cur.Cursor, elog.Path, path,
+			"age", time.Since(time.UnixMicro(cur.TimeUS)).Round(time.Second).String())
 	}
 	cp := &source.Checkpointer{Sink: sink, Save: func() error { return cur.Save(path) }}
 

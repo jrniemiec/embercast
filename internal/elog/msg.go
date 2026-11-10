@@ -23,6 +23,7 @@ const (
 	MsgDisconnected = "source disconnected"
 	MsgReconnecting = "source reconnecting"
 	MsgResumed      = "source resumed"
+	MsgCursorLoaded = "cursor loaded"
 	MsgCursorSaved  = "cursor saved"
 	MsgItemDropped  = "item dropped by filter"
 
