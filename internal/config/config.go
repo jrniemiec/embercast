@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jrniemiec/embercast/bus"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/source"
@@ -58,12 +59,17 @@ type Log struct {
 // Kafka is the broker connection.
 type Kafka struct {
 	Brokers []string `json:"brokers"`
+
+	// FlushTimeout is how long a producer waits for Kafka to acknowledge
+	// what it sent before giving up, so a dead broker stops the reader
+	// instead of hanging it.
+	FlushTimeout Duration `json:"flush_timeout"`
 }
 
 // Bsky configures read bsky. Every field but Dir and CheckpointEvery maps
 // onto source.Bsky.
 type Bsky struct {
-	Dir             string   `json:"dir"` // the file sink: one JSONL file per UTC day
+	Dir             string   `json:"dir"` // -sink=file: one JSONL file per UTC day
 	URL             string   `json:"url"` // the Jetstream endpoint
 	Lang            string   `json:"lang"`
 	MinRunes        int      `json:"min_runes"`
@@ -108,7 +114,10 @@ func Default() Config {
 			TraceAutoOff: Duration(15 * time.Minute), // SPEC section 9
 			TraceEvery:   1,
 		},
-		Kafka: Kafka{Brokers: []string{"localhost:9092"}},
+		Kafka: Kafka{
+			Brokers:      []string{"localhost:9092"},
+			FlushTimeout: Duration(bus.DefaultFlushTimeout),
+		},
 		Bsky: Bsky{
 			Dir:             filepath.Join("local", "data", "raw", "bsky"),
 			URL:             source.JetstreamURL,
@@ -182,6 +191,9 @@ func (c Config) Validate() error {
 			bad("kafka.brokers", "has an empty entry")
 			break
 		}
+	}
+	if c.Kafka.FlushTimeout <= 0 {
+		bad("kafka.flush_timeout", "%s is not positive", c.Kafka.FlushTimeout)
 	}
 
 	b := c.Bsky

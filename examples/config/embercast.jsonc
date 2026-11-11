@@ -30,10 +30,13 @@
 
   "kafka": {
     "brokers": ["localhost:9092"],
+    // How long a producer waits for Kafka to acknowledge what it sent. Past
+    // it, read bsky exits without saving the cursor, so a restart loses nothing.
+    "flush_timeout": "30s",
   },
 
   "bsky": {
-    "dir": "local/data/raw/bsky", // the file sink: YYYY-MM-DD.jsonl per UTC day
+    "dir": "local/data/raw/bsky", // -sink=file: YYYY-MM-DD.jsonl per UTC day
     "url": "wss://jetstream1.us-east.bsky.network/subscribe",
     "lang": "en",                  // declared language to keep; "en" also keeps en-US, en-GB
     "min_runes": 32,               // shorter posts rarely say what happened
@@ -48,7 +51,7 @@
     "lost_warn": "10s",
     "stats_every": "1m0s", // the "stats" log line
 
-    // Flush and fsync the sink, then save the cursor, this often. It is the
+    // Flush the sink (Kafka acks, or a file fsync), then save the cursor, this often. It is the
     // most a crash can make a restart write again.
     "checkpoint_every": "5s",
   },

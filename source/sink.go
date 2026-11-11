@@ -12,9 +12,9 @@ import (
 	"github.com/jrniemiec/embercast/bus"
 )
 
-// Sink is where a reader's messages go: a JSONL file today, Kafka from
-// day 3, stdout or a counter while experimenting. Methods are called from
-// one goroutine.
+// Sink is where a reader's messages go: Kafka (bus.Producer), a JSONL
+// file, or stdout while experimenting. Methods are called from one
+// goroutine.
 type Sink interface {
 	// Write takes one message. It may only buffer it.
 	Write(m bus.Message) error
