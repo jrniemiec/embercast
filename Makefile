@@ -8,7 +8,13 @@ KAFKA ?= localhost:9092
 TOPIC ?= bsky.posts
 N     ?= 5
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail
+# For logs and the archive-* targets: make logs C=work-archive
+C       ?= read-bsky
+LOGS    ?= local/logs
+ARCHIVE ?= local/data/archive
+TABLE   ?= bsky_posts
+
+.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema
 
 build:
 	@mkdir -p bin
@@ -53,6 +59,24 @@ kafka-peek:
 # New messages as they arrive, one JSON line each: make kafka-tail | jq -r .text
 kafka-tail:
 	@kafka-console-consumer --bootstrap-server $(KAFKA) --topic $(TOPIC) 2>/dev/null
+
+# Follow one process's log, one JSON line per entry (C=read-bsky, work-archive, ...).
+logs:
+	@tail -f $(LOGS)/$(C).jsonl | jq -c .
+
+# Every archive file written, from the work archive log.
+archive-files:
+	@jq -c 'select(.msg == "archive file written") | {time, path, records, bytes}' \
+		$(LOGS)/work-archive.jsonl
+
+# Posts in the archive per publish day, counted from the Parquet files.
+archive-count:
+	@duckdb -c "SELECT dt, count(*) AS posts FROM read_parquet('$(ARCHIVE)/bsky_posts/*/*.parquet', \
+		hive_partitioning=true) GROUP BY dt ORDER BY dt"
+
+# An archive table's columns and types, as DuckDB reads them: make archive-schema TABLE=bsky_posts
+archive-schema:
+	@duckdb -c "DESCRIBE SELECT * FROM '$(ARCHIVE)/$(TABLE)/*/*.parquet'"
 
 up: up-services
 	@echo "waiting for Kafka..."

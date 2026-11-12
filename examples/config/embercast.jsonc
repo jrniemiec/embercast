@@ -4,7 +4,8 @@
 //
 // Keep only the keys you change; a missing key keeps its default, and an
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
-// -run-dir, and each command's own (read bsky -lang, -dir; topics -brokers).
+// -run-dir, and each command's own (read bsky -lang, -dir; work archive -dir,
+// -roll; topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
 // Paths are relative to the working directory. Durations are Go duration
@@ -13,6 +14,9 @@
   "paths": {
     "log_dir": "local/logs", // local/logs/<command>.jsonl, e.g. read-bsky.jsonl
     "run_dir": "local/run",  // locks and cursors; must be a local disk
+    // Parquet tables, <archive_dir>/<table>/dt=YYYY-MM-DD/: written by work
+    // archive, read by eval, digest and web.
+    "archive_dir": "local/data/archive",
   },
 
   "log": {
@@ -51,8 +55,14 @@
     "lost_warn": "10s",
     "stats_every": "1m0s", // the "stats" log line
 
-    // Flush the sink (Kafka acks, or a file fsync), then save the cursor, this often. It is the
-    // most a crash can make a restart write again.
+    // Flush the sink (Kafka acks, or a file fsync), then save the cursor,
+    // this often. It is the most a crash can make a restart write again.
     "checkpoint_every": "5s",
+  },
+
+  "archive": {
+    // One file holds this much of the stream per Kafka partition; a quiet
+    // partition's file is also finished after this long.
+    "roll_every": "1h0m0s",
   },
 }

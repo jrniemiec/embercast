@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jrniemiec/embercast/archive"
 	"github.com/jrniemiec/embercast/bus"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
@@ -29,16 +30,18 @@ var DefaultPath = filepath.Join("local", "config", "embercast.jsonc")
 
 // Config is everything embercast reads from the config file.
 type Config struct {
-	Paths Paths `json:"paths"`
-	Log   Log   `json:"log"`
-	Kafka Kafka `json:"kafka"`
-	Bsky  Bsky  `json:"bsky"`
+	Paths   Paths   `json:"paths"`
+	Log     Log     `json:"log"`
+	Kafka   Kafka   `json:"kafka"`
+	Bsky    Bsky    `json:"bsky"`
+	Archive Archive `json:"archive"`
 }
 
 // Paths are the directories every command shares.
 type Paths struct {
-	LogDir string `json:"log_dir"` // one log file per command
-	RunDir string `json:"run_dir"` // locks and cursors; must be a local disk
+	LogDir     string `json:"log_dir"`     // one log file per command
+	RunDir     string `json:"run_dir"`     // locks and cursors; must be a local disk
+	ArchiveDir string `json:"archive_dir"` // Parquet tables: written by work archive, read by eval, digest, web
 }
 
 // Log configures internal/elog.
@@ -82,6 +85,12 @@ type Bsky struct {
 	CheckpointEvery Duration `json:"checkpoint_every"`
 }
 
+// Archive configures work archive. Where it writes is paths.archive_dir,
+// since other commands read the same files.
+type Archive struct {
+	RollEvery Duration `json:"roll_every"` // how much of the stream one file holds
+}
+
 // Source returns the reader b describes.
 func (b Bsky) Source() source.Bsky {
 	return source.Bsky{
@@ -103,8 +112,9 @@ func (b Bsky) Source() source.Bsky {
 func Default() Config {
 	return Config{
 		Paths: Paths{
-			LogDir: filepath.Join("local", "logs"),
-			RunDir: filepath.Join("local", "run"),
+			LogDir:     filepath.Join("local", "logs"),
+			RunDir:     filepath.Join("local", "run"),
+			ArchiveDir: filepath.Join("local", "data", "archive"),
 		},
 		Log: Log{
 			Level:        "info",
@@ -130,6 +140,9 @@ func Default() Config {
 			LostWarn:        Duration(source.DefaultLostWarn),
 			StatsEvery:      Duration(source.DefaultStatsEvery),
 			CheckpointEvery: Duration(source.DefaultCheckpointEvery),
+		},
+		Archive: Archive{
+			RollEvery: Duration(archive.DefaultRollEvery),
 		},
 	}
 }
@@ -162,6 +175,9 @@ func (c Config) Validate() error {
 	}
 	if c.Paths.RunDir == "" {
 		bad("paths.run_dir", "empty")
+	}
+	if c.Paths.ArchiveDir == "" {
+		bad("paths.archive_dir", "empty")
 	}
 
 	if _, ok := elog.ParseLevel(c.Log.Level); !ok {
@@ -227,6 +243,10 @@ func (c Config) Validate() error {
 	}
 	if b.MaxRetry < b.FirstRetry {
 		bad("bsky.max_retry", "%s is below first_retry %s", b.MaxRetry, b.FirstRetry)
+	}
+
+	if c.Archive.RollEvery <= 0 {
+		bad("archive.roll_every", "%s is not positive", c.Archive.RollEvery)
 	}
 	return errors.Join(errs...)
 }

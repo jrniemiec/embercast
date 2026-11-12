@@ -32,6 +32,7 @@ const (
 	MsgPublished  = "message published"
 	MsgConsumed   = "message consumed"
 	MsgPublishErr = "publish failed"
+	MsgConsumeErr = "consume failed"
 	MsgLagHigh    = "consumer lag high"
 
 	// Embedding and clustering.
@@ -66,9 +67,11 @@ const (
 	MsgBudgetReached = "llm budget reached"
 
 	// Archive and evals.
-	MsgFileWritten = "archive file written"
-	MsgCompacted   = "archive compacted"
-	MsgEvalDone    = "eval finished"
+	MsgFileWritten   = "archive file written"
+	MsgFileDiscarded = "archive file discarded" // its partition moved to another member
+	MsgTempRemoved   = "archive temp files removed"
+	MsgCompacted     = "archive compacted"
+	MsgEvalDone      = "eval finished"
 )
 
 // Attribute keys. Shared so that a field means the same thing in every

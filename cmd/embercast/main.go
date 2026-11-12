@@ -27,13 +27,18 @@ const usage = `embercast — what's happening today
 usage: embercast <command> [arguments] [flags]
 
 commands:
-  read bsky     Read Bluesky posts from Jetstream into one JSONL file per UTC
-                day, until Ctrl-C. A restart resumes from the saved cursor, so
-                nothing is lost within Jetstream's ~38 h replay window; the
-                resume is logged as "source resumed" with gap and lost.
-                -sink=stdout prints the posts instead, starting live and
-                leaving the cursor alone. One reader runs at a time.
+  read bsky     Read Bluesky posts from Jetstream into the bsky.posts topic
+                (-sink=file: one JSONL file per UTC day), until Ctrl-C. A
+                restart resumes from the saved cursor, so nothing is lost
+                within Jetstream's ~38 h replay window; the resume is logged
+                as "source resumed" with gap and lost. -sink=stdout prints
+                the posts instead, starting live and leaving the cursor
+                alone. One reader runs at a time.
                 embercast help read for its flags.
+  work archive  Archive bsky.posts as Parquet files, one per Kafka partition
+                and hour, under local/data/archive/bsky_posts/dt=…/, for
+                DuckDB. Offsets are committed only after a file is in place.
+                embercast work archive -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -45,7 +50,8 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read wiki, read gdelt, work, web, eval, digest.
+Planned, not implemented yet: read wiki, read gdelt, work embed|cluster|
+wikiwatch|match, web, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
 and also to stderr with -v. So "| jq" sees posts (with -sink=stdout), and
@@ -66,7 +72,9 @@ Files (under the working directory, at their default paths):
   local/logs/<command>.jsonl            the log, one per command: read-bsky.jsonl
   local/run/<command>.lock              held while a reader runs; needs a local disk
   local/run/bsky.cursor                 where read bsky resumes: cursor and time_us
-  local/data/raw/bsky/YYYY-MM-DD.jsonl  posts, one file per UTC day
+  local/data/raw/bsky/YYYY-MM-DD.jsonl  posts from read bsky -sink=file, one file per UTC day
+  local/data/archive/bsky_posts/dt=YYYY-MM-DD/
+                                        the archive's posts, as Parquet
 
 Examples:
   embercast read bsky                                collect, resuming from the cursor
@@ -76,6 +84,7 @@ Examples:
   tail -f local/logs/read-bsky.jsonl | jq -c .       follow a running reader
   jq 'select(.msg == "source resumed")' local/logs/read-bsky.jsonl
                                                      every resume, with gap and lost
+  embercast work archive                             archive bsky.posts as Parquet
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file
@@ -335,7 +344,9 @@ func run(cmd string, args []string, cfg config.Config) error {
 		return topics(args, cfg)
 	case "read":
 		return read(args, cfg)
-	case "work", "web", "eval", "digest":
+	case "work":
+		return work(args, cfg)
+	case "web", "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:
 		flag.Usage()

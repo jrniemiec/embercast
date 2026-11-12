@@ -1,0 +1,105 @@
+package bus
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+// Record is one consumed message, with where it came from. Value is the
+// JSON of the topic's message type; the consumer decodes it.
+type Record struct {
+	Partition int32
+	Offset    int64
+	Time      time.Time // the Kafka record time: when the producer published it
+	Value     []byte
+
+	rec *kgo.Record // for Commit
+}
+
+// Consumer reads one topic as a member of a consumer group, and commits
+// only when told to: nothing is marked done until the caller has made it
+// durable, so a crash re-reads instead of skipping.
+//
+// Rebalances happen only between Poll and Done, never while the caller is
+// processing a poll (franz-go's BlockRebalanceOnPoll). revoked is called
+// with the partitions this member loses, before another member can start on
+// them; work not yet committed for them must be dropped, since the new owner
+// redoes it from the last commit.
+type Consumer struct {
+	cl    *kgo.Client
+	topic string
+}
+
+// NewConsumer joins group on topic and checks that a broker answers within
+// timeout. A group with no commits yet starts at the oldest message still in
+// the topic: franz-go's default would start a minute before the end, and
+// skip everything older.
+func NewConsumer(brokers []string, group, topic string, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
+	lost := func(_ context.Context, _ *kgo.Client, m map[string][]int32) {
+		if ps := m[topic]; len(ps) > 0 {
+			revoked(ps)
+		}
+	}
+	cl, err := kgo.NewClient(
+		kgo.SeedBrokers(brokers...),
+		kgo.ConsumerGroup(group),
+		kgo.ConsumeTopics(topic),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		kgo.DisableAutoCommit(),
+		kgo.BlockRebalanceOnPoll(),
+		kgo.OnPartitionsRevoked(lost),
+		kgo.OnPartitionsLost(lost),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("kafka consumer: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := cl.Ping(ctx); err != nil {
+		cl.Close()
+		return nil, fmt.Errorf("kafka consumer: no broker answered at %v: %w", brokers, err)
+	}
+	return &Consumer{cl: cl, topic: topic}, nil
+}
+
+// Poll returns the next records, waiting at most wait for some to arrive, so
+// the caller gets control back regularly even when the topic is quiet.
+// Records come in offset order within each partition. err reports fetch
+// errors, which franz-go keeps retrying: log them and keep polling. Call
+// Done after processing every Poll, error or not.
+func (c *Consumer) Poll(ctx context.Context, wait time.Duration) (recs []Record, err error) {
+	pctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	fs := c.cl.PollFetches(pctx)
+	fs.EachRecord(func(r *kgo.Record) {
+		recs = append(recs, Record{Partition: r.Partition, Offset: r.Offset, Time: r.Timestamp, Value: r.Value, rec: r})
+	})
+	for _, fe := range fs.Errors() {
+		if errors.Is(fe.Err, context.DeadlineExceeded) || errors.Is(fe.Err, context.Canceled) ||
+			errors.Is(fe.Err, kgo.ErrClientClosed) {
+			continue
+		}
+		return recs, fmt.Errorf("kafka %s partition %d: %w", fe.Topic, fe.Partition, fe.Err)
+	}
+	return recs, nil
+}
+
+// Done lets a pending rebalance run. Until it is called, revoked cannot be.
+func (c *Consumer) Done() { c.cl.AllowRebalance() }
+
+// Commit marks r and everything before it in its partition as done: a
+// restart, or another member, resumes after it. Commit in offset order.
+func (c *Consumer) Commit(ctx context.Context, r Record) error {
+	if err := c.cl.CommitRecords(ctx, r.rec); err != nil {
+		return fmt.Errorf("kafka %s: commit partition %d offset %d: %w", c.topic, r.Partition, r.Offset, err)
+	}
+	return nil
+}
+
+// Close leaves the group and closes the client. Commit first: whatever is
+// not committed is read again.
+func (c *Consumer) Close() { c.cl.Close() }
