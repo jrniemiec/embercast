@@ -1,0 +1,137 @@
+package embed
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jrniemiec/embercast/internal/elog"
+)
+
+// Defaults for OpenAI and the embed config section.
+const (
+	OpenAIURL         = "https://api.openai.com/v1/embeddings"
+	DefaultModel      = "text-embedding-3-small"
+	DefaultDims       = 512 // OpenAI shortens the vector itself; 512 keeps most of 1536's quality
+	DefaultTimeout    = time.Minute
+	DefaultFirstRetry = time.Second
+	DefaultMaxRetry   = time.Minute
+)
+
+// OpenAI calls OpenAI's embeddings endpoint. Retryable failures (rate
+// limits, 5xx, network errors, timeouts) are retried with backoff for as long
+// as ctx allows, so an outage makes work embed fall behind and catch up
+// instead of exiting. Anything else (a bad key, a bad request) is returned:
+// retrying it would fail the same way forever.
+type OpenAI struct {
+	URL        string
+	Key        string
+	Model      string
+	Dims       int
+	Timeout    time.Duration // one request
+	FirstRetry time.Duration // doubles up to MaxRetry
+	MaxRetry   time.Duration
+
+	HTTP *http.Client // nil: http.DefaultClient
+}
+
+// apiError is a reply other than 200.
+type apiError struct {
+	status     int
+	body       string
+	retryAfter time.Duration // from the Retry-After header; 0 if none
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("openai: %d: %s", e.status, e.body) }
+
+func (e *apiError) retryable() bool {
+	return e.status == http.StatusTooManyRequests || e.status >= 500
+}
+
+// Embed returns one vector per text, in order, and the tokens OpenAI billed.
+// Texts must not be empty: OpenAI rejects an empty input.
+func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
+	wait := o.FirstRetry
+	for {
+		vecs, tokens, err := o.call(ctx, texts)
+		if err == nil {
+			return vecs, tokens, nil
+		}
+		var ae *apiError
+		if errors.As(err, &ae) && !ae.retryable() {
+			return nil, 0, err
+		}
+		if ctx.Err() != nil {
+			return nil, 0, ctx.Err()
+		}
+		d := wait
+		if ae != nil && ae.retryAfter > d {
+			d = ae.retryAfter
+		}
+		elog.Warn(elog.MsgEmbedRetry, elog.Model, o.Model, elog.Count, len(texts), "retry_in", d.String(), elog.Err, err.Error())
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+			return nil, 0, ctx.Err()
+		}
+		wait = min(2*wait, o.MaxRetry)
+	}
+}
+
+func (o *OpenAI) call(ctx context.Context, texts []string) ([][]float32, int, error) {
+	body, err := json.Marshal(map[string]any{"model": o.Model, "input": texts, "dimensions": o.Dims})
+	if err != nil {
+		return nil, 0, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, o.URL, bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+o.Key)
+	cl := o.HTTP
+	if cl == nil {
+		cl = http.DefaultClient
+	}
+	resp, err := cl.Do(req)
+	if err != nil {
+		return nil, 0, fmt.Errorf("openai: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return nil, 0, &apiError{status: resp.StatusCode, body: string(bytes.TrimSpace(b)), retryAfter: time.Duration(secs) * time.Second}
+	}
+	var r struct {
+		Data []struct {
+			Index     int       `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+		Usage struct {
+			TotalTokens int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return nil, 0, fmt.Errorf("openai: decode reply: %w", err)
+	}
+	if len(r.Data) != len(texts) {
+		return nil, 0, fmt.Errorf("openai: %d vectors for %d texts", len(r.Data), len(texts))
+	}
+	vecs := make([][]float32, len(texts))
+	for _, d := range r.Data {
+		if d.Index < 0 || d.Index >= len(texts) || vecs[d.Index] != nil {
+			return nil, 0, fmt.Errorf("openai: bad or repeated index %d", d.Index)
+		}
+		vecs[d.Index] = d.Embedding
+	}
+	return vecs, r.Usage.TotalTokens, nil
+}

@@ -2,6 +2,9 @@ package bus
 
 import (
 	"encoding/json"
+	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -89,5 +92,28 @@ func TestEditBytes(t *testing.T) {
 	}
 	if got := (Edit{SizeOld: 100, SizeNew: 400}).Bytes(); got != 300 {
 		t.Errorf("Bytes() = %d, want 300", got)
+	}
+}
+
+// A vector must come back bit for bit, as the base64 form it travels in.
+func TestVectorRoundTrip(t *testing.T) {
+	in := Vector{V: VectorV, URI: "at://x", Author: "did:plc:abc", Model: "m",
+		Vector: Floats{0, 1, -0.5, 3.25e-7, float32(math.Inf(1))}}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"vector":"`) {
+		t.Errorf("vector not a string: %s", b)
+	}
+	var out Vector
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Vector, in.Vector) {
+		t.Errorf("Vector = %v, want %v", out.Vector, in.Vector)
+	}
+	if err := json.Unmarshal([]byte(`{"vector":"AAA="}`), &out); err == nil {
+		t.Error("2 bytes decoded as a vector, want an error")
 	}
 }

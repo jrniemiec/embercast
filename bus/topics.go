@@ -10,6 +10,7 @@ import (
 // the wire. In code "topic" always means a Kafka topic (SPEC section 0).
 const (
 	TopicPosts    = "bsky.posts"    // Post, from read bsky
+	TopicVectors  = "bsky.vectors"  // Vector, from work embed
 	TopicEdits    = "wiki.edits"    // Edit, from read wiki
 	TopicGdelt    = "gdelt.events"  // GdeltEvent, from read gdelt
 	TopicClusters = "bsky.clusters" // Cluster, from work cluster
@@ -50,6 +51,9 @@ const (
 // key's tombstone survives, not the events themselves.
 var Specs = []Spec{
 	{TopicPosts, 6, 1, 3 * 24 * time.Hour, false, "author DID", "read bsky"},
+	// One day: vectors are recomputed from the archived text when needed,
+	// and cluster only looks at a recent window.
+	{TopicVectors, 6, 1, 24 * time.Hour, false, "author DID", "work embed"},
 	{TopicEdits, 3, 1, 3 * 24 * time.Hour, false, "page title", "read wiki"},
 	{TopicGdelt, 1, 1, 7 * 24 * time.Hour, false, "GDELT event ID", "read gdelt"},
 	{TopicClusters, 1, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster"},
@@ -115,6 +119,8 @@ const (
 │     Topic     │    Type     │   Defined in    │
 ├───────────────┼─────────────┼─────────────────┤
 │ bsky.posts    │ Post        │ bus/messages.go │
+├───────────────┼─────────────┼─────────────────┤
+│ bsky.vectors  │ Vector      │ bus/messages.go │
 ├───────────────┼─────────────┼─────────────────┤
 │ wiki.edits    │ Edit        │ bus/messages.go │
 ├───────────────┼─────────────┼─────────────────┤

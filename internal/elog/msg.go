@@ -37,6 +37,7 @@ const (
 
 	// Embedding and clustering.
 	MsgEmbedded       = "batch embedded"
+	MsgEmbedRetry     = "embedding call retrying" // rate limit, 5xx or network; carries retry_in
 	MsgDuplicate      = "duplicate text skipped"
 	MsgClusterCreated = "cluster created"
 	MsgClusterRising  = "cluster rising"

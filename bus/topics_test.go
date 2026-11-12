@@ -6,7 +6,7 @@ import (
 )
 
 func TestSpecsCoverEveryTopic(t *testing.T) {
-	want := []string{TopicPosts, TopicEdits, TopicGdelt, TopicClusters, TopicSpikes, TopicEvents}
+	want := []string{TopicPosts, TopicVectors, TopicEdits, TopicGdelt, TopicClusters, TopicSpikes, TopicEvents}
 	if len(Specs) != len(want) {
 		t.Fatalf("Specs has %d entries, want %d", len(Specs), len(want))
 	}

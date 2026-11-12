@@ -36,19 +36,24 @@ type Consumer struct {
 
 // NewConsumer joins group on topic and checks that a broker answers within
 // timeout. A group with no commits yet starts at the oldest message still in
-// the topic: franz-go's default would start a minute before the end, and
-// skip everything older.
-func NewConsumer(brokers []string, group, topic string, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
+// the topic, or with latest at the newest: franz-go's default would start a
+// minute before the end, which is neither. Once the group has committed,
+// latest makes no difference.
+func NewConsumer(brokers []string, group, topic string, latest bool, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
 	lost := func(_ context.Context, _ *kgo.Client, m map[string][]int32) {
 		if ps := m[topic]; len(ps) > 0 {
 			revoked(ps)
 		}
 	}
+	reset := kgo.NewOffset().AtStart()
+	if latest {
+		reset = kgo.NewOffset().AtEnd()
+	}
 	cl, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topic),
-		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+		kgo.ConsumeResetOffset(reset),
 		kgo.DisableAutoCommit(),
 		kgo.BlockRebalanceOnPoll(),
 		kgo.OnPartitionsRevoked(lost),

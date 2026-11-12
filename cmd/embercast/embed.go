@@ -1,0 +1,188 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/embed"
+	"github.com/jrniemiec/embercast/internal/config"
+	"github.com/jrniemiec/embercast/internal/elog"
+	"github.com/jrniemiec/embercast/source"
+)
+
+// embedUsage is filled in with the config in effect.
+const embedUsage = `usage: embercast work embed [flags]
+
+Embeds Bluesky posts until Ctrl-C or SIGTERM: reads %s as consumer
+group -group, and publishes one message per post to %s (-sink=kafka)
+or prints it (-sink=stdout). The message carries the post's text, author and
+a base64-encoded %d-number vector from %s
+(embed.model, embed.dims).
+
+Each post's text is prepared first: URLs and mentions removed, hashtags kept
+as words. A post with less than %d characters left (embed.min_runes) is
+dropped. A text seen among the last %d (embed.seen) reuses its vector
+instead of calling the model again.
+
+Each poll's posts are embedded in batches of %d (embed.batch), %d calls at a
+time (embed.concurrency). Only once every vector of a poll is acknowledged
+by Kafka are the poll's offsets committed: a crash re-embeds the poll, and
+the duplicates are removed downstream by URI. A rate limit, 5xx or network
+error is retried until it clears; a bad key or request stops work embed.
+
+The API key comes from the OPENAI_API_KEY environment variable. Cost is
+about $0.02 per million tokens; a post is about 35 tokens. The "stats" line
+every minute carries posts, tokens and calls.
+
+Several copies may run: the group divides the partitions between them.
+
+flags (defaults from the config):
+`
+
+const embedExamples = `
+examples:
+  embercast work embed
+  embercast work embed -sink=stdout -group embercast.embed.test | jq -c '{uri, text}'
+  embercast work embed -from oldest
+  jq -c 'select(.msg == "stats")' local/logs/work-embed.jsonl
+`
+
+// workEmbed runs work embed.
+func workEmbed(args []string, cfg config.Config) error {
+	e := cfg.Embed
+	fs := flag.NewFlagSet("work embed", flag.ContinueOnError)
+	sinkName := fs.String("sink", "kafka", "where vectors go: kafka (the "+bus.TopicVectors+" topic) or stdout")
+	group := fs.String("group", bus.GroupEmbed, "consumer group; another name embeds the topic again without moving the real group's offsets")
+	from := fs.String("from", "latest", "where a group with no commits starts: latest (new posts only) or oldest (everything still in "+bus.TopicPosts+")")
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, embedUsage, bus.TopicPosts, bus.TopicVectors, e.Dims, e.Model,
+			e.MinRunes, e.Seen, e.Batch, e.Concurrency)
+		fs.PrintDefaults()
+		fmt.Fprint(os.Stderr, embedExamples)
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *from != "latest" && *from != "oldest" {
+		return fmt.Errorf("work embed: -from %q: want latest or oldest", *from)
+	}
+	key := os.Getenv("OPENAI_API_KEY")
+	if key == "" {
+		return fmt.Errorf("work embed: OPENAI_API_KEY is not set")
+	}
+
+	var sink source.Sink
+	switch *sinkName {
+	case "kafka":
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicVectors, cfg.Kafka.FlushTimeout.D())
+		if err != nil {
+			return err
+		}
+		sink = p
+	case "stdout":
+		sink = source.NewStdoutSink()
+	default:
+		return fmt.Errorf("work embed: -sink %q: want kafka or stdout", *sinkName)
+	}
+	defer sink.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	timeout := cfg.Kafka.FlushTimeout.D()
+	// Every poll is finished and committed before the next, so a revoked
+	// partition has nothing pending to drop.
+	c, err := bus.NewConsumer(cfg.Kafka.Brokers, *group, bus.TopicPosts, *from == "latest", timeout, func([]int32) {})
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+
+	em := embed.NewEmbedder(e.OpenAI(key), e.Batch, e.Concurrency, e.Seen, e.MinRunes, e.MaxRunes)
+	log := elog.Default().With(elog.Topic, bus.TopicPosts, elog.Group, *group, elog.Model, e.Model)
+
+	var st embed.Stats
+	bad, since := 0, time.Now()
+	logStats := func() {
+		log.Info(elog.MsgStats, elog.Posts, st.Posts, "vectors", st.Posts-st.Short,
+			"short", st.Short, "reused", st.Reused, "embedded", st.Embedded,
+			"calls", st.Calls, elog.Tokens, st.Tokens, "bad", bad,
+			elog.Took, time.Since(since).Round(time.Second).String())
+		st, bad, since = embed.Stats{}, 0, time.Now()
+	}
+
+	for ctx.Err() == nil {
+		recs, perr := c.Poll(ctx, pollWait)
+		if perr != nil && ctx.Err() == nil {
+			log.Warn(elog.MsgConsumeErr, elog.Err, perr.Error())
+		}
+		err := func() error {
+			defer c.Done()
+			if len(recs) == 0 {
+				return nil
+			}
+			posts := make([]bus.Post, 0, len(recs))
+			for _, r := range recs {
+				var p bus.Post
+				if err := json.Unmarshal(r.Value, &p); err != nil {
+					bad++
+					log.Warn(elog.MsgConsumeErr, "partition", r.Partition, elog.Offset, r.Offset,
+						elog.Reason, "bad message", elog.Err, err)
+					continue
+				}
+				posts = append(posts, p)
+			}
+			vecs, pst, err := em.Embed(ctx, posts)
+			if err != nil {
+				return err
+			}
+			st.Add(pst)
+			for _, v := range vecs {
+				if err := sink.Write(v); err != nil {
+					return err
+				}
+			}
+			if err := sink.Flush(); err != nil {
+				return err
+			}
+			return commitLast(c, recs, timeout)
+		}()
+		if err != nil {
+			if ctx.Err() != nil {
+				break // Ctrl-C mid-poll: nothing of it is committed, so a restart redoes it
+			}
+			return err
+		}
+		if time.Since(since) >= statsEvery {
+			logStats()
+		}
+	}
+	logStats()
+	return nil
+}
+
+// commitLast commits the last record of each partition in recs.
+func commitLast(c *bus.Consumer, recs []bus.Record, timeout time.Duration) error {
+	last := map[int32]bus.Record{}
+	for _, r := range recs {
+		if r.Offset >= last[r.Partition].Offset {
+			last[r.Partition] = r
+		}
+	}
+	// Its own deadline, not ctx: after Ctrl-C the poll in hand still commits.
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for _, r := range last {
+		if err := c.Commit(ctx, r); err != nil {
+			return err
+		}
+	}
+	return nil
+}

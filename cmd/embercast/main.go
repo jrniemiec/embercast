@@ -45,6 +45,10 @@ commands:
                 local/data/archive/bsky_posts/dt=…/, wiki.edits under
                 wiki_edits/. Offsets are committed only after a file is in
                 place. embercast work archive -h for its flags.
+  work embed    Embed bsky.posts with OpenAI (OPENAI_API_KEY) into
+                bsky.vectors: each post's text, author and a 512-number
+                vector. A new group starts at the newest post (-from).
+                embercast work embed -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -56,8 +60,8 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read gdelt, work embed|cluster|
-wikiwatch|match, web, eval, digest.
+Planned, not implemented yet: read gdelt, work cluster|wikiwatch|match,
+web, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
 and also to stderr with -v. So "| jq" sees posts (with -sink=stdout), and
@@ -97,6 +101,7 @@ Examples:
   embercast read wiki                                collect English Wikipedia edits
   embercast work archive                             archive bsky.posts as Parquet
   embercast work archive wiki.edits                  archive wiki.edits, as a second process
+  embercast work embed                               embed new posts into bsky.vectors
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file

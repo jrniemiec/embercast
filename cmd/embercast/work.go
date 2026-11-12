@@ -62,11 +62,12 @@ const workUsage = `usage: embercast work <worker> [flags]
 
 workers:
   archive   a topic (bsky.posts, wiki.edits) to Parquet files for DuckDB
+  embed     bsky.posts to vectors on bsky.vectors, via OpenAI
 
 embercast work <worker> -h for a worker's flags.
 `
 
-// work runs a worker: archive only for now.
+// work runs a worker: archive or embed.
 func work(args []string, cfg config.Config) error {
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -75,12 +76,14 @@ func work(args []string, cfg config.Config) error {
 	switch name {
 	case "archive":
 		return workArchive(args, cfg)
+	case "embed":
+		return workEmbed(args, cfg)
 	case "":
 		if wantsHelp(args) {
 			fmt.Fprint(os.Stderr, workUsage)
 			return flag.ErrHelp
 		}
-		return fmt.Errorf("work: name a worker: archive")
+		return fmt.Errorf("work: name a worker: archive|embed")
 	default:
 		return fmt.Errorf("work %s: not implemented yet", name)
 	}
@@ -146,7 +149,7 @@ func runArchive[R any](cfg config.Config, topic, group string, newWriter func(co
 	if err != nil {
 		return err
 	}
-	c, err = bus.NewConsumer(cfg.Kafka.Brokers, group, topic, timeout, w.Discard)
+	c, err = bus.NewConsumer(cfg.Kafka.Brokers, group, topic, false, timeout, w.Discard)
 	if err != nil {
 		return err
 	}

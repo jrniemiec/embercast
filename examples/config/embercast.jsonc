@@ -5,7 +5,7 @@
 // Keep only the keys you change; a missing key keeps its default, and an
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
 // -run-dir, and each command's own (read bsky -lang, -dir; read wiki -dir;
-// work archive -dir, -roll; topics -brokers).
+// work archive -dir, -roll; work embed -group, -from, -sink; topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
 // Paths are relative to the working directory. Durations are Go duration
@@ -81,5 +81,25 @@
     // One file holds this much of the stream per Kafka partition; a quiet
     // partition's file is also finished after this long.
     "roll_every": "1h0m0s",
+  },
+
+  // work embed. The API key comes from the OPENAI_API_KEY environment
+  // variable, never from this file.
+  "embed": {
+    "url": "https://api.openai.com/v1/embeddings",
+    "model": "text-embedding-3-small",
+    "dims": 512,        // numbers per vector; OpenAI shortens to this
+    "batch": 128,       // texts per call; OpenAI takes up to 2048
+    "concurrency": 4,   // calls in flight
+    "seen": 20000,      // recent texts remembered (~2 KB each), so a repeat costs nothing
+    "min_runes": 16,    // text left after removing URLs and mentions; shorter is dropped
+    "max_runes": 1000,  // longer text is cut; a Bluesky post is at most 300 graphemes
+
+    "timeout": "1m0s",   // one call
+    // A rate limit, 5xx or network error is retried, waiting first_retry,
+    // doubling up to max_retry, for as long as it takes: work embed falls
+    // behind and catches up. A bad key or request stops it.
+    "first_retry": "1s",
+    "max_retry": "1m0s",
   },
 }

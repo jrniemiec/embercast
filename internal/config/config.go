@@ -19,6 +19,7 @@ import (
 
 	"github.com/jrniemiec/embercast/archive"
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/embed"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/source"
@@ -36,6 +37,7 @@ type Config struct {
 	Bsky    Bsky    `json:"bsky"`
 	Wiki    Wiki    `json:"wiki"`
 	Archive Archive `json:"archive"`
+	Embed   Embed   `json:"embed"`
 }
 
 // Paths are the directories every command shares.
@@ -106,6 +108,22 @@ type Wiki struct {
 // since other commands read the same files.
 type Archive struct {
 	RollEvery Duration `json:"roll_every"` // how much of the stream one file holds
+}
+
+// Embed configures work embed. The API key is not here: it comes from the
+// OPENAI_API_KEY environment variable, so the config file can be shared.
+type Embed struct {
+	URL         string   `json:"url"`         // the OpenAI embeddings endpoint
+	Model       string   `json:"model"`       //
+	Dims        int      `json:"dims"`        // numbers per vector; OpenAI shortens to this
+	Batch       int      `json:"batch"`       // texts per call
+	Concurrency int      `json:"concurrency"` // calls in flight
+	Seen        int      `json:"seen"`        // recent texts remembered, so a repeat costs nothing
+	MinRunes    int      `json:"min_runes"`   // prepared text shorter than this is dropped
+	MaxRunes    int      `json:"max_runes"`   // prepared text is cut to this
+	Timeout     Duration `json:"timeout"`     // one call
+	FirstRetry  Duration `json:"first_retry"` // after a rate limit, 5xx or network error; doubles
+	MaxRetry    Duration `json:"max_retry"`
 }
 
 // Source returns the reader b describes.
@@ -188,6 +206,19 @@ func Default() Config {
 		},
 		Archive: Archive{
 			RollEvery: Duration(archive.DefaultRollEvery),
+		},
+		Embed: Embed{
+			URL:         embed.OpenAIURL,
+			Model:       embed.DefaultModel,
+			Dims:        embed.DefaultDims,
+			Batch:       embed.DefaultBatch,
+			Concurrency: embed.DefaultConcurrency,
+			Seen:        embed.DefaultSeen,
+			MinRunes:    embed.DefaultMinRunes,
+			MaxRunes:    embed.DefaultMaxRunes,
+			Timeout:     Duration(embed.DefaultTimeout),
+			FirstRetry:  Duration(embed.DefaultFirstRetry),
+			MaxRetry:    Duration(embed.DefaultMaxRetry),
 		},
 	}
 }
@@ -326,7 +357,66 @@ func (c Config) Validate() error {
 	if c.Archive.RollEvery <= 0 {
 		bad("archive.roll_every", "%s is not positive", c.Archive.RollEvery)
 	}
+
+	e := c.Embed
+	if !strings.HasPrefix(e.URL, "https://") && !strings.HasPrefix(e.URL, "http://") {
+		bad("embed.url", "%q is not an http:// or https:// URL", e.URL)
+	}
+	if e.Model == "" {
+		bad("embed.model", "empty")
+	}
+	for _, n := range []struct {
+		key string
+		v   int
+	}{
+		{"embed.dims", e.Dims},
+		{"embed.batch", e.Batch},
+		{"embed.concurrency", e.Concurrency},
+		{"embed.min_runes", e.MinRunes},
+		{"embed.max_runes", e.MaxRunes},
+	} {
+		if n.v < 1 {
+			bad(n.key, "%d is below 1", n.v)
+		}
+	}
+	if e.Batch > 2048 {
+		bad("embed.batch", "%d is above OpenAI's 2048 inputs per call", e.Batch)
+	}
+	if e.Seen < 0 {
+		bad("embed.seen", "%d is negative", e.Seen)
+	}
+	if e.MaxRunes < e.MinRunes {
+		bad("embed.max_runes", "%d is below min_runes %d", e.MaxRunes, e.MinRunes)
+	}
+	for _, d := range []struct {
+		key string
+		v   Duration
+	}{
+		{"embed.timeout", e.Timeout},
+		{"embed.first_retry", e.FirstRetry},
+		{"embed.max_retry", e.MaxRetry},
+	} {
+		if d.v <= 0 {
+			bad(d.key, "%s is not positive", d.v)
+		}
+	}
+	if e.MaxRetry < e.FirstRetry {
+		bad("embed.max_retry", "%s is below first_retry %s", e.MaxRetry, e.FirstRetry)
+	}
 	return errors.Join(errs...)
+}
+
+// OpenAI returns the client e describes, with key.
+func (e Embed) OpenAI(key string) *embed.OpenAI {
+	return &embed.OpenAI{
+		URL:        e.URL,
+		Key:        key,
+		Model:      e.Model,
+		Dims:       e.Dims,
+		Timeout:    e.Timeout.D(),
+		FirstRetry: e.FirstRetry.D(),
+		MaxRetry:   e.MaxRetry.D(),
+	}
 }
 
 // Duration is a time.Duration written as a Go duration string ("5s", "15m")

@@ -14,12 +14,20 @@
 // until messages at the old version have passed out of retention.
 package bus
 
-import "time"
+import (
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math"
+	"time"
+)
 
 // Current schema versions. Bump one only for a breaking change, and only
 // together with consumer code that handles both versions.
 const (
 	PostV       = 1
+	VectorV     = 1
 	EditV       = 1
 	ClusterV    = 1
 	SpikeV      = 1
@@ -41,6 +49,55 @@ type Post struct {
 // Key returns the partition key: the author's DID, so one author's posts stay
 // in order and on one partition.
 func (p Post) Key() string { return p.Author }
+
+// Vector is one post with its embedding, from work embed. It carries the
+// post's text and author, so cluster can count voices and pick example posts
+// without looking the post up. Topic bsky.vectors.
+type Vector struct {
+	V       int       `json:"v"`
+	At      time.Time `json:"at"`       // the post's creation time
+	URI     string    `json:"uri"`      // the post's at:// ID: deduplicate by it
+	Author  string    `json:"author"`   // DID
+	Text    string    `json:"text"`     // as posted, not as prepared for the model
+	ReplyTo string    `json:"reply_to"` // empty if not a reply
+	Model   string    `json:"model"`    // vectors from different models do not compare
+	Vector  Floats    `json:"vector"`   // unit length, so a dot product is the cosine
+}
+
+// Key returns the partition key: the author's DID, as on bsky.posts.
+func (v Vector) Key() string { return v.Author }
+
+// Floats is a vector that travels as base64 of little-endian float32s: about
+// 2.7 KB for 512 numbers, against about 5 KB as JSON numbers.
+type Floats []float32
+
+func (f Floats) MarshalJSON() ([]byte, error) {
+	b := make([]byte, 4*len(f))
+	for i, x := range f {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(x))
+	}
+	return json.Marshal(base64.StdEncoding.EncodeToString(b))
+}
+
+func (f *Floats) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return fmt.Errorf("vector: want a base64 string: %w", err)
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return fmt.Errorf("vector: %w", err)
+	}
+	if len(b)%4 != 0 {
+		return fmt.Errorf("vector: %d bytes is not a whole number of float32s", len(b))
+	}
+	out := make(Floats, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	*f = out
+	return nil
+}
 
 // Edit is one Wikipedia edit or page creation. The reader keeps English
 // Wikipedia only and drops what is not an edit (category bookkeeping, admin
