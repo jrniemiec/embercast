@@ -18,14 +18,15 @@ import (
 
 // Post is one row of the bsky_posts table: every post read from bsky.posts.
 //
-// Timestamps are nanoseconds: Bluesky clients send createdAt at millisecond,
-// microsecond and nanosecond precision, and anything coarser would make a
-// row differ from the message it came from. The event time is created_at,
-// not at as on the wire, because AT is a keyword in DuckDB and would need
-// quoting in every query.
+// Timestamps are microseconds, DuckDB's native TIMESTAMPTZ: its date
+// functions (date_trunc, extract) reject nanosecond columns. Some clients
+// send createdAt in nanoseconds (0.13% of posts on 2026-11-11); PostFrom
+// truncates them, dropping digits that mean nothing for a post. The event
+// time is created_at, not at as on the wire, because AT is a keyword in
+// DuckDB and would need quoting in every query.
 type Post struct {
-	CreatedAt   time.Time `parquet:"created_at,timestamp(nanosecond)"`   // bus.Post.At: event time
-	PublishedAt time.Time `parquet:"published_at,timestamp(nanosecond)"` // the Kafka record time: when read bsky sent it
+	CreatedAt   time.Time `parquet:"created_at,timestamp(microsecond)"`   // bus.Post.At: event time
+	PublishedAt time.Time `parquet:"published_at,timestamp(microsecond)"` // the Kafka record time: when read bsky sent it
 	URI         string    `parquet:"uri,zstd"`
 	Author      string    `parquet:"author,dict,zstd"` // a DID; repeats, so dictionary-encoded
 	Text        string    `parquet:"text,zstd"`
@@ -34,14 +35,16 @@ type Post struct {
 	V           int32     `parquet:"v"`             // the message's schema version, bus.PostV
 }
 
-// PostFrom makes the row for p, published to Kafka at publishedAt.
+// PostFrom makes the row for p, published to Kafka at publishedAt. Times
+// are truncated to microseconds, the column's precision, so a row reads back
+// exactly as PostFrom made it.
 // published_at cannot be rebuilt once Kafka has expired the message, which
 // is why it is stored: created_at to published_at is how late a post
 // arrived.
 func PostFrom(p bus.Post, publishedAt time.Time) Post {
 	return Post{
-		CreatedAt:   p.At,
-		PublishedAt: publishedAt,
+		CreatedAt:   p.At.Truncate(time.Microsecond),
+		PublishedAt: publishedAt.Truncate(time.Microsecond),
 		URI:         p.URI,
 		Author:      p.Author,
 		Text:        p.Text,

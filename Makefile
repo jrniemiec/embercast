@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema
+.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql
 
 build:
 	@mkdir -p bin
@@ -73,6 +73,15 @@ archive-files:
 archive-count:
 	@duckdb -c "SELECT dt, count(*) AS posts FROM read_parquet('$(ARCHIVE)/bsky_posts/*/*.parquet', \
 		hive_partitioning=true) GROUP BY dt ORDER BY dt"
+
+# DuckDB with the archive's views and macros loaded (archive/queries/init.sql):
+# posts, mentions('word'), per_hour('word'), url(uri, author).
+duck:
+	@duckdb -init archive/queries/init.sql
+
+# One query with the same views and macros: make sql Q="FROM mentions('quake') LIMIT 5"
+sql:
+	@duckdb -init archive/queries/init.sql -c "$(Q)"
 
 # An archive table's columns and types, as DuckDB reads them: make archive-schema TABLE=bsky_posts
 archive-schema:

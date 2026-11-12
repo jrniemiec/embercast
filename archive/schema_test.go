@@ -12,7 +12,7 @@ import (
 )
 
 // A row must come back from a Parquet file exactly as written, including a
-// nanosecond event time and a post with no declared language.
+// post with no declared language.
 func TestPostRoundTrip(t *testing.T) {
 	published := time.Date(2026, 11, 11, 21, 52, 41, 123456789, time.UTC)
 	rows := []Post{
@@ -51,6 +51,17 @@ func TestPostRoundTrip(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("row %d:\n got %+v\nwant %+v", i, got, want)
 		}
+	}
+}
+
+// A nanosecond createdAt is truncated to the column's microseconds, not
+// rounded: the row must never claim a later time than the post.
+func TestPostFromTruncatesToMicroseconds(t *testing.T) {
+	at := time.Date(2026, 11, 10, 22, 45, 31, 868440996, time.UTC)
+	row := PostFrom(bus.Post{At: at}, at)
+	want := time.Date(2026, 11, 10, 22, 45, 31, 868440000, time.UTC)
+	if !row.CreatedAt.Equal(want) || !row.PublishedAt.Equal(want) {
+		t.Errorf("times %v, %v; want %v", row.CreatedAt, row.PublishedAt, want)
 	}
 }
 
