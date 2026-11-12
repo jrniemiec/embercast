@@ -12,6 +12,7 @@ import (
 // Table names: one directory each under the archive root.
 const (
 	TablePosts = "bsky_posts" // Post, from bsky.posts: every post, not only clustered ones
+	TableEdits = "wiki_edits" // Edit, from wiki.edits: every English Wikipedia edit read
 )
 
 // Path is where the file holding one Kafka partition's messages from offset

@@ -23,13 +23,18 @@ const pollWait = 5 * time.Second
 // statsEvery is how often work archive writes its stats line.
 const statsEvery = time.Minute
 
-const archiveUsage = `usage: embercast work archive [flags]
+const archiveUsage = `usage: embercast work archive [<topic>] [flags]
 
-Archives the %s topic as Parquet until Ctrl-C or SIGTERM, as consumer
-group %s (-group):
-  <-dir>/%s/dt=YYYY-MM-DD/p<partition>-o<first offset>.parquet
-dt is the UTC day the posts were published to Kafka; query by created_at.
-A new group starts at the oldest post still in the topic.
+Archives one Kafka topic as Parquet until Ctrl-C or SIGTERM:
+  topic              table        consumer group (-group)
+  %-18s %-12s %s   (the default)
+  %-18s %-12s %s
+Files go to <-dir>/<table>/dt=YYYY-MM-DD/p<partition>-o<first offset>.parquet.
+dt is the UTC day the messages were published to Kafka; query by event time
+(created_at for posts, edited_at for edits). A new group starts at the
+oldest message still in the topic. Each topic is its own process, with its
+own log: local/logs/work-archive.jsonl for posts, work-archive-wiki.edits.jsonl
+for edits.
 
 Each Kafka partition has one open file, finished when it holds -roll of the
 stream, when the publish day changes, or after -roll on a quiet partition.
@@ -38,7 +43,8 @@ place, then commits the partition's offset, and logs "archive file written".
 A crash before the commit redoes the file under the same name, so it leaves
 no duplicate files. Ctrl-C finishes and commits every open file.
 
-Several copies may run: the group divides the partitions between them.
+Several copies per topic may run: the group divides the partitions between
+them.
 
 flags (defaults from the config):
 `
@@ -46,6 +52,7 @@ flags (defaults from the config):
 const archiveExamples = `
 examples:
   embercast work archive
+  embercast work archive wiki.edits
   embercast work archive -dir /tmp/arch -group embercast.archive.test
   duckdb -c "SELECT count(*) FROM 'local/data/archive/bsky_posts/*/*.parquet'"
   jq -c 'select(.msg == "archive file written")' local/logs/work-archive.jsonl
@@ -54,7 +61,7 @@ examples:
 const workUsage = `usage: embercast work <worker> [flags]
 
 workers:
-  archive   bsky.posts to Parquet files for DuckDB
+  archive   a topic (bsky.posts, wiki.edits) to Parquet files for DuckDB
 
 embercast work <worker> -h for a worker's flags.
 `
@@ -79,13 +86,24 @@ func work(args []string, cfg config.Config) error {
 	}
 }
 
+// workArchive runs work archive [<topic>]. The topic is a word, not a flag,
+// so it is part of the component name: each topic's archive gets its own
+// log file.
 func workArchive(args []string, cfg config.Config) error {
+	topic := bus.TopicPosts
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		topic, args = args[0], args[1:]
+	}
+	defaultGroup := map[string]string{bus.TopicPosts: bus.GroupArchive, bus.TopicEdits: bus.GroupArchiveEdits}[topic]
+
 	fs := flag.NewFlagSet("work archive", flag.ContinueOnError)
 	dir := fs.String("dir", cfg.Paths.ArchiveDir, "archive root (paths.archive_dir)")
 	roll := fs.Duration("roll", cfg.Archive.RollEvery.D(), "stream time per file, and the longest a file stays open (archive.roll_every)")
-	group := fs.String("group", bus.GroupArchive, "consumer group; another name archives the topic again, e.g. into a test -dir, without moving the real group's offsets")
+	group := fs.String("group", defaultGroup, "consumer group; another name archives the topic again, e.g. into a test -dir, without moving the real group's offsets")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, archiveUsage, bus.TopicPosts, bus.GroupArchive, archive.TablePosts)
+		fmt.Fprintf(os.Stderr, archiveUsage,
+			bus.TopicPosts, archive.TablePosts, bus.GroupArchive,
+			bus.TopicEdits, archive.TableEdits, bus.GroupArchiveEdits)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, archiveExamples)
 	}
@@ -96,6 +114,23 @@ func workArchive(args []string, cfg config.Config) error {
 		return fmt.Errorf("work archive: -roll %s is not positive", *roll)
 	}
 
+	switch topic {
+	case bus.TopicPosts:
+		return runArchive(cfg, topic, *group, func(commit func(bus.Record) error) (*archive.Writer[archive.Post], error) {
+			return archive.NewPostWriter(*dir, *roll, commit)
+		})
+	case bus.TopicEdits:
+		return runArchive(cfg, topic, *group, func(commit func(bus.Record) error) (*archive.Writer[archive.Edit], error) {
+			return archive.NewEditWriter(*dir, *roll, commit)
+		})
+	default:
+		return fmt.Errorf("work archive: no table for topic %q (%s|%s)", topic, bus.TopicPosts, bus.TopicEdits)
+	}
+}
+
+// runArchive consumes topic as group into the writer newWriter makes, until
+// Ctrl-C or SIGTERM.
+func runArchive[R any](cfg config.Config, topic, group string, newWriter func(commit func(bus.Record) error) (*archive.Writer[R], error)) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -103,7 +138,7 @@ func workArchive(args []string, cfg config.Config) error {
 	// Ctrl-C has cancelled it.
 	timeout := cfg.Kafka.FlushTimeout.D()
 	var c *bus.Consumer
-	w, err := archive.NewWriter(*dir, *roll, func(r bus.Record) error {
+	w, err := newWriter(func(r bus.Record) error {
 		cctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return c.Commit(cctx, r)
@@ -111,7 +146,7 @@ func workArchive(args []string, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	c, err = bus.NewConsumer(cfg.Kafka.Brokers, *group, bus.TopicPosts, timeout, w.Discard)
+	c, err = bus.NewConsumer(cfg.Kafka.Brokers, group, topic, timeout, w.Discard)
 	if err != nil {
 		return err
 	}
@@ -121,7 +156,7 @@ func workArchive(args []string, cfg config.Config) error {
 	for ctx.Err() == nil {
 		recs, perr := c.Poll(ctx, pollWait)
 		if perr != nil && ctx.Err() == nil {
-			elog.Warn(elog.MsgConsumeErr, elog.Topic, bus.TopicPosts, elog.Err, perr.Error())
+			elog.Warn(elog.MsgConsumeErr, elog.Topic, topic, elog.Err, perr.Error())
 		}
 		err := func() error {
 			defer c.Done()

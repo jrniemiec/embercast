@@ -96,11 +96,12 @@ func TestValidateReportsEveryError(t *testing.T) {
 }
 
 func TestSourceCarriesEveryField(t *testing.T) {
-	b := Default().Bsky.Source()
-	v := reflect.ValueOf(b)
-	for i := range v.NumField() {
-		if v.Field(i).IsZero() {
-			t.Errorf("source.Bsky.%s is zero: Bsky.Source does not set it", v.Type().Field(i).Name)
+	for _, src := range []any{Default().Bsky.Source(), Default().Wiki.Source()} {
+		v := reflect.ValueOf(src)
+		for i := range v.NumField() {
+			if v.Field(i).IsZero() {
+				t.Errorf("%s.%s is zero: Source does not set it", v.Type(), v.Type().Field(i).Name)
+			}
 		}
 	}
 }

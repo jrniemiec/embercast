@@ -34,6 +34,7 @@ type Config struct {
 	Log     Log     `json:"log"`
 	Kafka   Kafka   `json:"kafka"`
 	Bsky    Bsky    `json:"bsky"`
+	Wiki    Wiki    `json:"wiki"`
 	Archive Archive `json:"archive"`
 }
 
@@ -85,6 +86,22 @@ type Bsky struct {
 	CheckpointEvery Duration `json:"checkpoint_every"`
 }
 
+// Wiki configures read wiki. Every field but Dir and CheckpointEvery maps
+// onto source.Wiki.
+type Wiki struct {
+	Dir             string   `json:"dir"`        // -sink=file: one JSONL file per UTC day
+	URL             string   `json:"url"`        // the EventStreams endpoint
+	UserAgent       string   `json:"user_agent"` // Wikimedia asks for contact details in it
+	Wiki            string   `json:"wiki"`       // the project to keep
+	ReadTimeout     Duration `json:"read_timeout"`
+	FirstRetry      Duration `json:"first_retry"`
+	MaxRetry        Duration `json:"max_retry"`
+	HealthyAfter    Duration `json:"healthy_after"`
+	LostWarn        Duration `json:"lost_warn"`
+	StatsEvery      Duration `json:"stats_every"`
+	CheckpointEvery Duration `json:"checkpoint_every"`
+}
+
 // Archive configures work archive. Where it writes is paths.archive_dir,
 // since other commands read the same files.
 type Archive struct {
@@ -103,6 +120,21 @@ func (b Bsky) Source() source.Bsky {
 		HealthyAfter: b.HealthyAfter.D(),
 		LostWarn:     b.LostWarn.D(),
 		StatsEvery:   b.StatsEvery.D(),
+	}
+}
+
+// Source returns the reader w describes.
+func (w Wiki) Source() source.Wiki {
+	return source.Wiki{
+		URL:          w.URL,
+		UserAgent:    w.UserAgent,
+		Wiki:         w.Wiki,
+		ReadTimeout:  w.ReadTimeout.D(),
+		FirstRetry:   w.FirstRetry.D(),
+		MaxRetry:     w.MaxRetry.D(),
+		HealthyAfter: w.HealthyAfter.D(),
+		LostWarn:     w.LostWarn.D(),
+		StatsEvery:   w.StatsEvery.D(),
 	}
 }
 
@@ -133,6 +165,19 @@ func Default() Config {
 			URL:             source.JetstreamURL,
 			Lang:            source.DefaultLang,
 			MinRunes:        source.DefaultMinRunes,
+			ReadTimeout:     Duration(source.DefaultReadTimeout),
+			FirstRetry:      Duration(source.DefaultFirstRetry),
+			MaxRetry:        Duration(source.DefaultMaxRetry),
+			HealthyAfter:    Duration(source.DefaultHealthyAfter),
+			LostWarn:        Duration(source.DefaultLostWarn),
+			StatsEvery:      Duration(source.DefaultStatsEvery),
+			CheckpointEvery: Duration(source.DefaultCheckpointEvery),
+		},
+		Wiki: Wiki{
+			Dir:             filepath.Join("local", "data", "raw", "wiki"),
+			URL:             source.WikiStreamURL,
+			UserAgent:       source.DefaultUserAgent,
+			Wiki:            source.DefaultWiki,
 			ReadTimeout:     Duration(source.DefaultReadTimeout),
 			FirstRetry:      Duration(source.DefaultFirstRetry),
 			MaxRetry:        Duration(source.DefaultMaxRetry),
@@ -243,6 +288,39 @@ func (c Config) Validate() error {
 	}
 	if b.MaxRetry < b.FirstRetry {
 		bad("bsky.max_retry", "%s is below first_retry %s", b.MaxRetry, b.FirstRetry)
+	}
+
+	w := c.Wiki
+	if w.Dir == "" {
+		bad("wiki.dir", "empty")
+	}
+	if !strings.HasPrefix(w.URL, "https://") && !strings.HasPrefix(w.URL, "http://") {
+		bad("wiki.url", "%q is not an http:// or https:// URL", w.URL)
+	}
+	if strings.TrimSpace(w.UserAgent) == "" {
+		bad("wiki.user_agent", "empty; Wikimedia refuses requests without one")
+	}
+	if w.Wiki == "" {
+		bad("wiki.wiki", "empty")
+	}
+	for _, d := range []struct {
+		key string
+		v   Duration
+	}{
+		{"wiki.read_timeout", w.ReadTimeout},
+		{"wiki.first_retry", w.FirstRetry},
+		{"wiki.max_retry", w.MaxRetry},
+		{"wiki.healthy_after", w.HealthyAfter},
+		{"wiki.lost_warn", w.LostWarn},
+		{"wiki.stats_every", w.StatsEvery},
+		{"wiki.checkpoint_every", w.CheckpointEvery},
+	} {
+		if d.v <= 0 {
+			bad(d.key, "%s is not positive", d.v)
+		}
+	}
+	if w.MaxRetry < w.FirstRetry {
+		bad("wiki.max_retry", "%s is below first_retry %s", w.MaxRetry, w.FirstRetry)
 	}
 
 	if c.Archive.RollEvery <= 0 {

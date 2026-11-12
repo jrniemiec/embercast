@@ -27,11 +27,11 @@ func rec(t *testing.T, partition int32, offset int64, at time.Time) bus.Record {
 }
 
 // testWriter returns a writer under a temp root whose commits are recorded.
-func testWriter(t *testing.T) (*Writer, string, *[]bus.Record) {
+func testWriter(t *testing.T) (*Writer[Post], string, *[]bus.Record) {
 	t.Helper()
 	root := t.TempDir()
 	var commits []bus.Record
-	w, err := NewWriter(root, time.Hour, func(r bus.Record) error {
+	w, err := NewPostWriter(root, time.Hour, func(r bus.Record) error {
 		commits = append(commits, r)
 		return nil
 	})
@@ -41,7 +41,7 @@ func testWriter(t *testing.T) (*Writer, string, *[]bus.Record) {
 	return w, root, &commits
 }
 
-func add(t *testing.T, w *Writer, rs ...bus.Record) {
+func add(t *testing.T, w *Writer[Post], rs ...bus.Record) {
 	t.Helper()
 	for _, r := range rs {
 		if err := w.Add(r); err != nil {
@@ -165,7 +165,7 @@ func TestWriterRollDue(t *testing.T) {
 // the file's first offset again and replaces the file under the same name.
 func TestWriterRedoReplacesFile(t *testing.T) {
 	root := t.TempDir()
-	first, err := NewWriter(root, time.Hour, func(bus.Record) error { return nil })
+	first, err := NewPostWriter(root, time.Hour, func(bus.Record) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestWriterRedoReplacesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	again, err := NewWriter(root, time.Hour, func(bus.Record) error { return nil })
+	again, err := NewPostWriter(root, time.Hour, func(bus.Record) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,5 +217,43 @@ func TestWriterSkipsBadMessage(t *testing.T) {
 	}
 	if n := len(rows(t, Path(root, TablePosts, t0, 0, 0))); n != 2 || w.st.skipped != 1 {
 		t.Errorf("rows %d skipped %d, want 2 and 1", n, w.st.skipped)
+	}
+}
+
+// An edit writer writes wiki_edits with the edit's fields, the same way.
+func TestEditWriter(t *testing.T) {
+	root := t.TempDir()
+	var commits []bus.Record
+	w, err := NewEditWriter(root, time.Hour, func(r bus.Record) error {
+		commits = append(commits, r)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := json.Marshal(bus.Edit{
+		V: bus.EditV, At: t0.Add(-time.Second), ID: 42, Wiki: "enwiki", Title: "Bridge collapse",
+		New: true, User: "Someone", SizeNew: 812, RevNew: 102,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add(bus.Record{Partition: 1, Offset: 7, Time: t0, Value: v}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := parquet.ReadFile[Edit](Path(root, TableEdits, t0, 1, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Title != "Bridge collapse" || got[0].ID != 42 || !got[0].New ||
+		got[0].SizeNew != 812 || !got[0].EditedAt.Equal(t0.Add(-time.Second)) || !got[0].PublishedAt.Equal(t0) {
+		t.Errorf("rows = %+v", got)
+	}
+	if len(commits) != 1 || commits[0].Offset != 7 {
+		t.Errorf("commits = %v, want offset 7", committed(commits))
 	}
 }

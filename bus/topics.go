@@ -101,12 +101,13 @@ func (s Spec) Configs() map[string]string {
 // tracks each job's offsets separately and two jobs reading the same topic do
 // not steal each other's messages.
 const (
-	GroupEmbed     = "embercast.embed"
-	GroupCluster   = "embercast.cluster"
-	GroupWikiwatch = "embercast.wikiwatch"
-	GroupMatch     = "embercast.match"
-	GroupArchive   = "embercast.archive"
-	GroupWeb       = "embercast.web"
+	GroupEmbed        = "embercast.embed"
+	GroupCluster      = "embercast.cluster"
+	GroupWikiwatch    = "embercast.wikiwatch"
+	GroupMatch        = "embercast.match"
+	GroupArchive      = "embercast.archive"       // bsky.posts
+	GroupArchiveEdits = "embercast.archive.edits" // wiki.edits: its own group, so starting or stopping one archive never rebalances the other
+	GroupWeb          = "embercast.web"
 )
 
 /*

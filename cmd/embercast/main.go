@@ -34,11 +34,17 @@ commands:
                 as "source resumed" with gap and lost. -sink=stdout prints
                 the posts instead, starting live and leaving the cursor
                 alone. One reader runs at a time.
-                embercast help read for its flags.
-  work archive  Archive bsky.posts as Parquet files, one per Kafka partition
-                and hour, under local/data/archive/bsky_posts/dt=…/, for
-                DuckDB. Offsets are committed only after a file is in place.
-                embercast work archive -h for its flags.
+                embercast help read bsky for its flags.
+  read wiki     Read English Wikipedia edits from Wikimedia EventStreams into
+                the wiki.edits topic, the same way: -sink=file|stdout, a
+                saved cursor (the SSE id, sent back as Last-Event-ID), ~7
+                days of replay. embercast help read wiki for its flags.
+  work archive [<topic>]
+                Archive a topic as Parquet files, one per Kafka partition
+                and hour, for DuckDB: bsky.posts (the default) under
+                local/data/archive/bsky_posts/dt=…/, wiki.edits under
+                wiki_edits/. Offsets are committed only after a file is in
+                place. embercast work archive -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -50,7 +56,7 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read wiki, read gdelt, work embed|cluster|
+Planned, not implemented yet: read gdelt, work embed|cluster|
 wikiwatch|match, web, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
@@ -73,8 +79,12 @@ Files (under the working directory, at their default paths):
   local/run/<command>.lock              held while a reader runs; needs a local disk
   local/run/bsky.cursor                 where read bsky resumes: cursor and time_us
   local/data/raw/bsky/YYYY-MM-DD.jsonl  posts from read bsky -sink=file, one file per UTC day
+  local/run/wiki.cursor                 where read wiki resumes: SSE id and its time
+  local/data/raw/wiki/YYYY-MM-DD.jsonl  edits from read wiki -sink=file
   local/data/archive/bsky_posts/dt=YYYY-MM-DD/
                                         the archive's posts, as Parquet
+  local/data/archive/wiki_edits/dt=YYYY-MM-DD/
+                                        the archive's edits
 
 Examples:
   embercast read bsky                                collect, resuming from the cursor
@@ -84,7 +94,9 @@ Examples:
   tail -f local/logs/read-bsky.jsonl | jq -c .       follow a running reader
   jq 'select(.msg == "source resumed")' local/logs/read-bsky.jsonl
                                                      every resume, with gap and lost
+  embercast read wiki                                collect English Wikipedia edits
   embercast work archive                             archive bsky.posts as Parquet
+  embercast work archive wiki.edits                  archive wiki.edits, as a second process
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file
@@ -116,7 +128,7 @@ func main() {
 			flag.Usage()
 			return
 		}
-		args = []string{args[1], "-h"}
+		args = append(args[1:], "-h") // help read wiki is read wiki -h
 	}
 
 	// version is a one-shot print: no log file, no metrics port.

@@ -16,9 +16,11 @@ import (
 // file stays open on a quiet partition.
 const DefaultRollEvery = time.Hour
 
-// Writer turns bsky.posts into bsky_posts files: one open file per Kafka
-// partition, finished and committed when it holds RollEvery of the stream,
-// when the UTC day of publishing changes, or on Close.
+// Writer turns one topic into one table's files, with rows of type R:
+// bsky.posts into bsky_posts (NewPostWriter), wiki.edits into wiki_edits
+// (NewEditWriter). It keeps one open file per Kafka partition, finished and
+// committed when it holds RollEvery of the stream, when the UTC day of
+// publishing changes, or on Close.
 //
 // Finishing a file is: write the Parquet footer, fsync, rename the temp file
 // into place, fsync the directory, and only then commit the partition up to
@@ -29,22 +31,24 @@ const DefaultRollEvery = time.Hour
 //
 // Methods are called from one goroutine, the consumer's poll loop; Discard
 // too, since the consumer runs revocations only between polls.
-type Writer struct {
+type Writer[R any] struct {
 	root   string
+	table  string
 	roll   time.Duration
+	row    func(bus.Record) (R, error) // decodes a record into its row
 	commit func(bus.Record) error
 	log    *elog.Logger
 	now    func() time.Time // the clock for quiet partitions; tests replace it
 
-	open map[int32]*file
+	open map[int32]*file[R]
 	st   writerStats
 }
 
 // file is one partition's file being written.
-type file struct {
+type file[R any] struct {
 	path, tmp string
 	f         *os.File
-	pw        *parquet.GenericWriter[Post]
+	pw        *parquet.GenericWriter[R]
 	day       string    // dt= of the directory: the UTC publish day
 	first     int64     // offset of the first row: the file's name
 	firstAt   time.Time // publish time of the first row
@@ -58,29 +62,56 @@ type writerStats struct {
 	since                   time.Time
 }
 
-// NewWriter writes under root, rolling files every roll (DefaultRollEvery
-// when zero). commit marks a partition done up to and including a record;
-// it is called only after the file holding that record is in place. Temp
-// files left by a crash are removed first.
-func NewWriter(root string, roll time.Duration, commit func(bus.Record) error) (*Writer, error) {
+// NewPostWriter archives bsky.posts into the bsky_posts table. See
+// newWriter for the arguments.
+func NewPostWriter(root string, roll time.Duration, commit func(bus.Record) error) (*Writer[Post], error) {
+	return newWriter(root, TablePosts, bus.TopicPosts, roll, postRow, commit)
+}
+
+// NewEditWriter archives wiki.edits into the wiki_edits table. See newWriter
+// for the arguments.
+func NewEditWriter(root string, roll time.Duration, commit func(bus.Record) error) (*Writer[Edit], error) {
+	return newWriter(root, TableEdits, bus.TopicEdits, roll, editRow, commit)
+}
+
+func postRow(r bus.Record) (Post, error) {
+	var p bus.Post
+	err := json.Unmarshal(r.Value, &p)
+	return PostFrom(p, r.Time), err
+}
+
+func editRow(r bus.Record) (Edit, error) {
+	var e bus.Edit
+	err := json.Unmarshal(r.Value, &e)
+	return EditFrom(e, r.Time), err
+}
+
+// newWriter writes table under root, rolling files every roll
+// (DefaultRollEvery when zero). row decodes one record of topic. commit
+// marks a partition done up to and including a record; it is called only
+// after the file holding that record is in place. Temp files left by a
+// crash are removed first.
+func newWriter[R any](root, table, topic string, roll time.Duration, row func(bus.Record) (R, error), commit func(bus.Record) error) (*Writer[R], error) {
 	if roll == 0 {
 		roll = DefaultRollEvery
 	}
-	w := &Writer{
+	w := &Writer[R]{
 		root:   root,
+		table:  table,
 		roll:   roll,
+		row:    row,
 		commit: commit,
-		log:    elog.Default().With(elog.Topic, bus.TopicPosts),
+		log:    elog.Default().With(elog.Topic, topic),
 		now:    time.Now,
-		open:   map[int32]*file{},
+		open:   map[int32]*file[R]{},
 		st:     writerStats{since: time.Now()},
 	}
-	n, err := RemoveTemp(root, TablePosts)
+	n, err := RemoveTemp(root, table)
 	if err != nil {
 		return nil, err
 	}
 	if n > 0 {
-		w.log.Info(elog.MsgTempRemoved, elog.Count, n, elog.Path, filepath.Join(root, TablePosts))
+		w.log.Info(elog.MsgTempRemoved, elog.Count, n, elog.Path, filepath.Join(root, table))
 	}
 	return w, nil
 }
@@ -88,10 +119,10 @@ func NewWriter(root string, roll time.Duration, commit func(bus.Record) error) (
 // Add writes r into its partition's file, finishing that file first if r
 // belongs in the next one. A record that does not decode is skipped and
 // logged: a restart would only fail on it again.
-func (w *Writer) Add(r bus.Record) error {
+func (w *Writer[R]) Add(r bus.Record) error {
 	w.st.records++
-	var p bus.Post
-	if err := json.Unmarshal(r.Value, &p); err != nil {
+	row, err := w.row(r)
+	if err != nil {
 		w.st.skipped++
 		w.log.Warn(elog.MsgConsumeErr, "partition", r.Partition, elog.Offset, r.Offset,
 			elog.Reason, "bad message", elog.Err, err)
@@ -115,7 +146,7 @@ func (w *Writer) Add(r bus.Record) error {
 		}
 		w.open[r.Partition] = f
 	}
-	if _, err := f.pw.Write([]Post{PostFrom(p, r.Time)}); err != nil {
+	if _, err := f.pw.Write([]R{row}); err != nil {
 		return fmt.Errorf("archive %s: %w", f.tmp, err)
 	}
 	f.last = r
@@ -125,7 +156,7 @@ func (w *Writer) Add(r bus.Record) error {
 
 // RollDue finishes files that have been open for the roll interval, so a
 // quiet partition's posts do not wait for its next message to be archived.
-func (w *Writer) RollDue() error {
+func (w *Writer[R]) RollDue() error {
 	for part, f := range w.open {
 		if w.now().Sub(f.opened) >= w.roll {
 			if err := w.finish(part, f); err != nil {
@@ -138,7 +169,7 @@ func (w *Writer) RollDue() error {
 
 // Close finishes and commits every open file, for a clean shutdown: the
 // next start has nothing to redo.
-func (w *Writer) Close() error {
+func (w *Writer[R]) Close() error {
 	for part, f := range w.open {
 		if err := w.finish(part, f); err != nil {
 			return err
@@ -149,7 +180,7 @@ func (w *Writer) Close() error {
 
 // Discard drops the open files of partitions this process no longer owns.
 // Their records were never committed, so the new owner writes them again.
-func (w *Writer) Discard(partitions []int32) {
+func (w *Writer[R]) Discard(partitions []int32) {
 	for _, part := range partitions {
 		if f := w.open[part]; f != nil {
 			f.f.Close()
@@ -161,7 +192,7 @@ func (w *Writer) Discard(partitions []int32) {
 }
 
 // LogStats writes the stats line and starts a new interval.
-func (w *Writer) LogStats() {
+func (w *Writer[R]) LogStats() {
 	w.log.Info(elog.MsgStats,
 		"read", w.st.records,
 		"skipped", w.st.skipped,
@@ -171,8 +202,8 @@ func (w *Writer) LogStats() {
 	w.st = writerStats{since: time.Now()}
 }
 
-func (w *Writer) create(r bus.Record, day string) (*file, error) {
-	path := Path(w.root, TablePosts, r.Time, r.Partition, r.Offset)
+func (w *Writer[R]) create(r bus.Record, day string) (*file[R], error) {
+	path := Path(w.root, w.table, r.Time, r.Partition, r.Offset)
 	tmp := TempPath(path)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("archive: %w", err)
@@ -181,9 +212,9 @@ func (w *Writer) create(r bus.Record, day string) (*file, error) {
 	if err != nil {
 		return nil, fmt.Errorf("archive: %w", err)
 	}
-	return &file{
+	return &file[R]{
 		path: path, tmp: tmp, f: f,
-		pw:    parquet.NewGenericWriter[Post](f),
+		pw:    parquet.NewGenericWriter[R](f),
 		day:   day,
 		first: r.Offset, firstAt: r.Time,
 		opened: w.now(),
@@ -191,7 +222,7 @@ func (w *Writer) create(r bus.Record, day string) (*file, error) {
 }
 
 // finish puts f in place and commits its partition; see Writer.
-func (w *Writer) finish(part int32, f *file) error {
+func (w *Writer[R]) finish(part int32, f *file[R]) error {
 	delete(w.open, part)
 	err := f.pw.Close()
 	if err == nil {

@@ -53,3 +53,47 @@ func PostFrom(p bus.Post, publishedAt time.Time) Post {
 		V:           int32(p.V),
 	}
 }
+
+// Edit is one row of the wiki_edits table: every edit read from wiki.edits,
+// bots and non-articles included, so wikiwatch's filter can be replayed and
+// tuned later. Microsecond timestamps, as in Post. The event time is
+// edited_at: the revision's time, which Wikimedia gives in whole seconds.
+type Edit struct {
+	EditedAt    time.Time `parquet:"edited_at,timestamp(microsecond)"`    // bus.Edit.At: event time
+	PublishedAt time.Time `parquet:"published_at,timestamp(microsecond)"` // the Kafka record time: when read wiki sent it
+	ID          int64     `parquet:"id"`                                  // recentchanges id, unique within the wiki
+	Wiki        string    `parquet:"wiki,dict,zstd"`                      // "enwiki"
+	Title       string    `parquet:"title,dict,zstd"`                     // busy pages repeat
+	Namespace   int32     `parquet:"namespace"`                           // 0 is an article
+	New         bool      `parquet:"new"`                                 // the edit created the page
+	User        string    `parquet:"user,dict,zstd"`                      //
+	Bot         bool      `parquet:"bot"`                                 //
+	Comment     string    `parquet:"comment,zstd"`                        // edit summary
+	SizeOld     int32     `parquet:"size_old"`                            // bytes; 0 for a new page
+	SizeNew     int32     `parquet:"size_new"`                            //
+	RevOld      int64     `parquet:"rev_old"`                             // 0 for a new page
+	RevNew      int64     `parquet:"rev_new"`                             //
+	V           int32     `parquet:"v"`                                   // the message's schema version, bus.EditV
+}
+
+// EditFrom makes the row for e, published to Kafka at publishedAt, with
+// PostFrom's rules for times.
+func EditFrom(e bus.Edit, publishedAt time.Time) Edit {
+	return Edit{
+		EditedAt:    e.At.Truncate(time.Microsecond),
+		PublishedAt: publishedAt.Truncate(time.Microsecond),
+		ID:          e.ID,
+		Wiki:        e.Wiki,
+		Title:       e.Title,
+		Namespace:   int32(e.Namespace),
+		New:         e.New,
+		User:        e.User,
+		Bot:         e.Bot,
+		Comment:     e.Comment,
+		SizeOld:     int32(e.SizeOld),
+		SizeNew:     int32(e.SizeNew),
+		RevOld:      e.RevOld,
+		RevNew:      e.RevNew,
+		V:           int32(e.V),
+	}
+}

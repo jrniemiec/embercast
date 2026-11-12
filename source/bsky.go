@@ -188,7 +188,11 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, em
 			continue
 		}
 		if resuming {
-			logResumed(log, *pos, ev.TimeUS, b.LostWarn)
+			var saved time.Time
+			if pos.timeUS != 0 {
+				saved = time.UnixMicro(pos.timeUS)
+			}
+			logResumed(log, pos.cursor, saved, time.UnixMicro(ev.TimeUS), b.LostWarn)
 			resuming = false
 		}
 
@@ -220,20 +224,21 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, em
 	}
 }
 
-// logResumed reports the first event after a resume. Gap is how far behind
-// live the stream picks up again: seconds after a clean restart, hours after
-// the laptop slept. Lost is the stretch of stream skipped between the cursor
-// and that event: near zero within the replay window, and the size of the
-// hole when the cursor had already fallen out of it. Lost above lostWarn is a
+// logResumed reports the first event after a resume, for any source. Gap is
+// how far behind live the stream picks up again: seconds after a clean
+// restart, hours after the laptop slept. Lost is the stretch of stream
+// skipped between saved (the time of the cursor's event, zero if unknown)
+// and first: near zero within the replay window, and the size of the hole
+// when the cursor had already fallen out of it. Lost above lostWarn is a
 // WARN.
-func logResumed(log *elog.Logger, pos position, firstUS int64, lostWarn time.Duration) {
-	gap := time.Since(time.UnixMicro(firstUS)).Round(time.Second)
-	if pos.timeUS == 0 {
-		log.Info(elog.MsgResumed, elog.Cursor, pos.cursor, elog.Gap, gap.String())
+func logResumed(log *elog.Logger, cursor any, saved, first time.Time, lostWarn time.Duration) {
+	gap := time.Since(first).Round(time.Second)
+	if saved.IsZero() {
+		log.Info(elog.MsgResumed, elog.Cursor, cursor, elog.Gap, gap.String())
 		return
 	}
-	lost := time.UnixMicro(firstUS).Sub(time.UnixMicro(pos.timeUS)).Round(time.Second)
-	args := []any{elog.Cursor, pos.cursor, elog.Gap, gap.String(), elog.Lost, lost.String()}
+	lost := first.Sub(saved).Round(time.Second)
+	args := []any{elog.Cursor, cursor, elog.Gap, gap.String(), elog.Lost, lost.String()}
 	if lost > lostWarn {
 		log.Warn(elog.MsgResumed, args...)
 		return

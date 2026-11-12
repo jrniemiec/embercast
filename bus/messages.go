@@ -42,22 +42,26 @@ type Post struct {
 // in order and on one partition.
 func (p Post) Key() string { return p.Author }
 
-// Edit is one Wikipedia edit. The reader passes every edit through; wikiwatch
-// does the filtering, because the filter is part of the detection logic.
+// Edit is one Wikipedia edit or page creation. The reader keeps English
+// Wikipedia only and drops what is not an edit (category bookkeeping, admin
+// log entries); wikiwatch does the rest of the filtering (articles, people
+// rather than bots), because that filter is part of the detection logic.
 // Topic wiki.edits.
 type Edit struct {
-	V       int       `json:"v"`
-	At      time.Time `json:"at"`      // the revision's timestamp
-	ID      int64     `json:"id"`      // recentchanges id
-	Wiki    string    `json:"wiki"`    // "enwiki"; the stream carries every project
-	Title   string    `json:"title"`   // page title, also the partition key
-	User    string    `json:"user"`    //
-	Bot     bool      `json:"bot"`     // as flagged by the wiki
-	Comment string    `json:"comment"` // edit summary
-	SizeOld int       `json:"size_old"`
-	SizeNew int       `json:"size_new"`
-	RevOld  int64     `json:"rev_old"`
-	RevNew  int64     `json:"rev_new"`
+	V         int       `json:"v"`
+	At        time.Time `json:"at"`        // the revision's timestamp
+	ID        int64     `json:"id"`        // recentchanges id, unique within one wiki
+	Wiki      string    `json:"wiki"`      // "enwiki"
+	Title     string    `json:"title"`     // page title, also the partition key
+	Namespace int       `json:"namespace"` // 0 is an article; 2 a user page, 10 a template, …
+	New       bool      `json:"new"`       // the edit created the page
+	User      string    `json:"user"`      //
+	Bot       bool      `json:"bot"`       // as flagged by the wiki
+	Comment   string    `json:"comment"`   // edit summary
+	SizeOld   int       `json:"size_old"`  // 0 for a new page
+	SizeNew   int       `json:"size_new"`
+	RevOld    int64     `json:"rev_old"` // 0 for a new page
+	RevNew    int64     `json:"rev_new"`
 }
 
 // Key returns the partition key: the page title, so one page's edits stay in

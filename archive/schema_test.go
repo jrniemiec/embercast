@@ -100,3 +100,39 @@ func TestPostFromCarriesEveryField(t *testing.T) {
 		t.Errorf("bus.Post has %d fields, archive.Post %d besides published_at: a field is not archived", n, m)
 	}
 }
+
+// An edit row must come back from a Parquet file exactly as written.
+func TestEditRoundTrip(t *testing.T) {
+	published := time.Date(2026, 11, 12, 18, 9, 41, 781000000, time.UTC)
+	rows := []Edit{
+		EditFrom(bus.Edit{
+			V: bus.EditV, At: time.Date(2026, 11, 12, 18, 9, 29, 0, time.UTC), ID: 2089522635,
+			Wiki: "enwiki", Title: "Bridge collapse", Namespace: 0, User: "Someone", Comment: "death toll",
+			SizeOld: 4525, SizeNew: 4485, RevOld: 1057942934, RevNew: 1385301551,
+		}, published),
+		EditFrom(bus.Edit{V: bus.EditV, At: published, ID: 2089522636, Wiki: "enwiki",
+			Title: "User:Someone/sandbox", Namespace: 2, New: true, User: "Some bot", Bot: true, SizeNew: 10, RevNew: 1}, published),
+	}
+
+	path := filepath.Join(t.TempDir(), "edits.parquet")
+	if err := parquet.WriteFile(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	back, err := parquet.ReadFile[Edit](path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back) != len(rows) {
+		t.Fatalf("read %d rows, wrote %d", len(back), len(rows))
+	}
+	for i := range rows {
+		got, want := back[i], rows[i]
+		if !got.EditedAt.Equal(want.EditedAt) || !got.PublishedAt.Equal(want.PublishedAt) {
+			t.Errorf("row %d times: got %v, %v; want %v, %v", i, got.EditedAt, got.PublishedAt, want.EditedAt, want.PublishedAt)
+		}
+		got.EditedAt, got.PublishedAt = want.EditedAt, want.PublishedAt
+		if got != want {
+			t.Errorf("row %d:\n got %+v\nwant %+v", i, got, want)
+		}
+	}
+}
