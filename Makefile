@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql
+.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -96,6 +96,10 @@ up: up-services
 	make topics
 
 down: down-services
+
+# Open the GitHub repo in the browser.
+git-repo:
+	@gh repo view jrniemiec/embercast --web
 
 services:
 	@echo "Grafana     http://localhost:3000"
