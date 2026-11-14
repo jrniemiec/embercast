@@ -164,12 +164,28 @@ func TestEventTime(t *testing.T) {
 }
 
 func TestEndpoint(t *testing.T) {
+	const west, east = "wss://west/subscribe", "wss://east/subscribe"
 	b := &Bsky{}
-	if got, want := b.endpoint(0), JetstreamURL+"?wantedCollections=app.bsky.feed.post"; got != want {
-		t.Errorf("live: %s\nwant  %s", got, want)
-	}
-	if got := b.endpoint(27035969791); !strings.Contains(got, "cursor=27035969791") {
-		t.Errorf("resume: %s has no cursor", got)
+	for _, c := range []struct {
+		name      string
+		at        BskyCursor
+		wantQuery string
+		wantExact bool
+	}{
+		{"live", BskyCursor{}, "wantedCollections=app.bsky.feed.post", false},
+		{"same host: the cursor", BskyCursor{27035969791, 1794333502662637, west},
+			"cursor=27035969791&wantedCollections=app.bsky.feed.post", true},
+		{"other host: time_us less 10 s", BskyCursor{27035969791, 1794333502662637, east},
+			"cursor=1794333492662637&wantedCollections=app.bsky.feed.post", false},
+		{"saved before urls: time_us less 10 s", BskyCursor{27035969791, 1794333502662637, ""},
+			"cursor=1794333492662637&wantedCollections=app.bsky.feed.post", false},
+		{"no time: the cursor", BskyCursor{Cursor: 27035969791},
+			"cursor=27035969791&wantedCollections=app.bsky.feed.post", true},
+	} {
+		got, exact := b.endpoint(west, c.at)
+		if want := west + "?" + c.wantQuery; got != want || exact != c.wantExact {
+			t.Errorf("%s: %s exact=%v\nwant %s exact=%v", c.name, got, exact, want, c.wantExact)
+		}
 	}
 }
 
@@ -181,6 +197,7 @@ type jetstream struct {
 	mu      sync.Mutex
 	scripts [][]string
 	cursors []string // the cursor query parameter of each connection
+	stall   bool     // every connection goes quiet after its script, instead of hanging up
 }
 
 func (j *jetstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +210,7 @@ func (j *jetstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	j.mu.Lock()
 	j.cursors = append(j.cursors, r.URL.Query().Get("cursor"))
 	var script []string
-	last := len(j.scripts) <= 1
+	last := len(j.scripts) <= 1 || j.stall
 	if len(j.scripts) > 0 {
 		script, j.scripts = j.scripts[0], j.scripts[1:]
 	}
@@ -212,6 +229,8 @@ func (j *jetstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.Close(websocket.StatusGoingAway, "test hangs up")
 }
 
+func wsURL(srv *httptest.Server) string { return "ws" + strings.TrimPrefix(srv.URL, "http") }
+
 func TestRunResumesWithoutDuplicates(t *testing.T) {
 	en := []string{"en"}
 	js := &jetstream{scripts: [][]string{
@@ -225,10 +244,10 @@ func TestRunResumesWithoutDuplicates(t *testing.T) {
 	defer cancel()
 
 	var got []int64
-	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), FirstRetry: time.Millisecond}
-	err := b.Run(ctx, 0, 0, func(_ bus.Post, cursor, _ int64) error {
-		got = append(got, cursor)
-		if cursor == 13 {
+	b := &Bsky{URLs: []string{wsURL(srv)}, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{}, func(_ bus.Post, at BskyCursor) error {
+		got = append(got, at.Cursor)
+		if at.Cursor == 13 {
 			cancel()
 		}
 		return nil
@@ -256,12 +275,147 @@ func TestRunStopsWhenEmitFails(t *testing.T) {
 	defer cancel()
 
 	full := errors.New("disk full")
-	b := &Bsky{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), FirstRetry: time.Millisecond}
-	err := b.Run(ctx, 0, 0, func(bus.Post, int64, int64) error { return full })
+	b := &Bsky{URLs: []string{wsURL(srv)}, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{}, func(bus.Post, BskyCursor) error { return full })
 	if !errors.Is(err, full) {
 		t.Fatalf("Run = %v, want the emit error", err)
 	}
 	if ctx.Err() != nil {
 		t.Error("Run waited for the timeout instead of stopping")
+	}
+}
+
+// A host that accepts connections and sends nothing, as jetstream1.us-east
+// did on 2026-11-13, is left after FailoverAfter connections. The next host
+// numbers its events differently, so the resume there goes by time, and its
+// events are not skipped for having lower cursors; a reconnect to it then
+// resumes exactly.
+func TestRunFailsOverFromASilentHost(t *testing.T) {
+	en := []string{"en"}
+	silent := &jetstream{scripts: [][]string{{}}} // every connection: nothing, held open
+	next := &jetstream{scripts: [][]string{
+		{postEvent(3, en, longText), postEvent(4, en, longText)},
+		{postEvent(4, en, longText), postEvent(6, en, longText)}, // inclusive replay of 4
+	}}
+	s1, s2 := httptest.NewServer(silent), httptest.NewServer(next)
+	defer s1.Close()
+	defer s2.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	const timeUS = 1794333502662637
+	var got []BskyCursor
+	b := &Bsky{URLs: []string{wsURL(s1), wsURL(s2)}, FailoverAfter: 2,
+		ReadTimeout: 50 * time.Millisecond, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{Cursor: 500, TimeUS: timeUS, URL: wsURL(s1)}, func(_ bus.Post, at BskyCursor) error {
+		got = append(got, at)
+		if at.Cursor == 6 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	var cursors []int64
+	for _, at := range got {
+		cursors = append(cursors, at.Cursor)
+		if at.URL != wsURL(s2) {
+			t.Errorf("cursor %d from %s, want the second host", at.Cursor, at.URL)
+		}
+	}
+	if want := []int64{3, 4, 6}; !slices.Equal(cursors, want) {
+		t.Errorf("emitted cursors %v, want %v", cursors, want)
+	}
+	silent.mu.Lock()
+	if want := []string{"500", "500"}; !slices.Equal(silent.cursors, want) {
+		t.Errorf("silent host asked for %q, want %q", silent.cursors, want)
+	}
+	silent.mu.Unlock()
+	next.mu.Lock()
+	defer next.mu.Unlock()
+	if want := []string{"1794333492662637", "4"}; !slices.Equal(next.cursors, want) {
+		t.Errorf("second host asked for %q, want %q (time less 10 s, then its own cursor)", next.cursors, want)
+	}
+}
+
+// A host that sends a little and then stalls, connection after connection,
+// is left too: each connection delivers events, but times out before it is
+// healthy.
+func TestRunFailsOverFromAStallingHost(t *testing.T) {
+	en := []string{"en"}
+	stalling := &jetstream{stall: true, scripts: [][]string{
+		{postEvent(501, en, longText)},
+		{postEvent(502, en, longText)},
+	}}
+	next := &jetstream{scripts: [][]string{{postEvent(3, en, longText)}}}
+	s1, s2 := httptest.NewServer(stalling), httptest.NewServer(next)
+	defer s1.Close()
+	defer s2.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var got []int64
+	b := &Bsky{URLs: []string{wsURL(s1), wsURL(s2)}, FailoverAfter: 2,
+		ReadTimeout: 50 * time.Millisecond, HealthyAfter: time.Second, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{Cursor: 500, TimeUS: 1794333502662637, URL: wsURL(s1)}, func(_ bus.Post, at BskyCursor) error {
+		got = append(got, at.Cursor)
+		if at.URL == wsURL(s2) {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if want := []int64{501, 502, 3}; !slices.Equal(got, want) {
+		t.Errorf("emitted cursors %v, want %v", got, want)
+	}
+	stalling.mu.Lock()
+	defer stalling.mu.Unlock()
+	if want := []string{"500", "501"}; !slices.Equal(stalling.cursors, want) {
+		t.Errorf("stalling host asked for %q, want %q", stalling.cursors, want)
+	}
+}
+
+// Jetstream's routine hang-up, after a healthy connection, is not a failure.
+func TestRunStaysAfterAHealthyHangUp(t *testing.T) {
+	en := []string{"en"}
+	first := &jetstream{scripts: [][]string{
+		{postEvent(10, en, longText)},
+		{postEvent(10, en, longText), postEvent(11, en, longText)},
+		{postEvent(11, en, longText), postEvent(12, en, longText)},
+	}}
+	other := &jetstream{}
+	s1, s2 := httptest.NewServer(first), httptest.NewServer(other)
+	defer s1.Close()
+	defer s2.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var got []int64
+	b := &Bsky{URLs: []string{wsURL(s1), wsURL(s2)}, FailoverAfter: 1,
+		ReadTimeout: time.Second, HealthyAfter: time.Minute, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{}, func(_ bus.Post, at BskyCursor) error {
+		got = append(got, at.Cursor)
+		if at.Cursor == 12 {
+			cancel()
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if want := []int64{10, 11, 12}; !slices.Equal(got, want) {
+		t.Errorf("emitted cursors %v, want %v", got, want)
+	}
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	if len(other.cursors) != 0 {
+		t.Errorf("moved to the other host after hang-ups that delivered events")
 	}
 }

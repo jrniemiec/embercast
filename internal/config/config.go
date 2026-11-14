@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,8 +76,9 @@ type Kafka struct {
 // Bsky configures read bsky. Every field but Dir and CheckpointEvery maps
 // onto source.Bsky.
 type Bsky struct {
-	Dir             string   `json:"dir"` // -sink=file: one JSONL file per UTC day
-	URL             string   `json:"url"` // the Jetstream endpoint
+	Dir             string   `json:"dir"`            // -sink=file: one JSONL file per UTC day
+	URLs            []string `json:"urls"`           // Jetstream hosts, the primary first
+	FailoverAfter   int      `json:"failover_after"` // connections in a row delivering nothing before the next host
 	Lang            string   `json:"lang"`
 	MinRunes        int      `json:"min_runes"`
 	ReadTimeout     Duration `json:"read_timeout"`
@@ -129,15 +131,16 @@ type Embed struct {
 // Source returns the reader b describes.
 func (b Bsky) Source() source.Bsky {
 	return source.Bsky{
-		URL:          b.URL,
-		Lang:         b.Lang,
-		MinRunes:     b.MinRunes,
-		ReadTimeout:  b.ReadTimeout.D(),
-		FirstRetry:   b.FirstRetry.D(),
-		MaxRetry:     b.MaxRetry.D(),
-		HealthyAfter: b.HealthyAfter.D(),
-		LostWarn:     b.LostWarn.D(),
-		StatsEvery:   b.StatsEvery.D(),
+		URLs:          b.URLs,
+		FailoverAfter: b.FailoverAfter,
+		Lang:          b.Lang,
+		MinRunes:      b.MinRunes,
+		ReadTimeout:   b.ReadTimeout.D(),
+		FirstRetry:    b.FirstRetry.D(),
+		MaxRetry:      b.MaxRetry.D(),
+		HealthyAfter:  b.HealthyAfter.D(),
+		LostWarn:      b.LostWarn.D(),
+		StatsEvery:    b.StatsEvery.D(),
 	}
 }
 
@@ -180,7 +183,8 @@ func Default() Config {
 		},
 		Bsky: Bsky{
 			Dir:             filepath.Join("local", "data", "raw", "bsky"),
-			URL:             source.JetstreamURL,
+			URLs:            slices.Clone(source.JetstreamURLs),
+			FailoverAfter:   source.DefaultFailoverAfter,
 			Lang:            source.DefaultLang,
 			MinRunes:        source.DefaultMinRunes,
 			ReadTimeout:     Duration(source.DefaultReadTimeout),
@@ -292,8 +296,16 @@ func (c Config) Validate() error {
 	if b.Dir == "" {
 		bad("bsky.dir", "empty")
 	}
-	if !strings.HasPrefix(b.URL, "wss://") && !strings.HasPrefix(b.URL, "ws://") {
-		bad("bsky.url", "%q is not a ws:// or wss:// URL", b.URL)
+	if len(b.URLs) == 0 {
+		bad("bsky.urls", "empty")
+	}
+	for _, u := range b.URLs {
+		if !strings.HasPrefix(u, "wss://") && !strings.HasPrefix(u, "ws://") {
+			bad("bsky.urls", "%q is not a ws:// or wss:// URL", u)
+		}
+	}
+	if b.FailoverAfter < 1 {
+		bad("bsky.failover_after", "%d is below 1", b.FailoverAfter)
 	}
 	if b.Lang == "" {
 		bad("bsky.lang", "empty")

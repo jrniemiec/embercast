@@ -10,13 +10,16 @@ import (
 )
 
 // BskyCursor is where the Bluesky reader stopped: the Jetstream cursor of the
-// last post saved, and that event's time_us. TimeUS is what reveals a resume
-// past the replay window: Jetstream then starts at its oldest event without
-// an error, and only the jump from TimeUS to the first event's time_us shows
-// the hole.
+// last post saved, that event's time_us, and the host it came from. TimeUS is
+// what reveals a resume past the replay window: Jetstream then starts at its
+// oldest event without an error, and only the jump from TimeUS to the first
+// event's time_us shows the hole. URL is there because a cursor only applies
+// on its own host; a file saved before URL existed has none, and resumes by
+// time.
 type BskyCursor struct {
-	Cursor int64 `json:"cursor"`
-	TimeUS int64 `json:"time_us"`
+	Cursor int64  `json:"cursor"`
+	TimeUS int64  `json:"time_us"`
+	URL    string `json:"url,omitempty"`
 }
 
 // LoadBskyCursor reads the cursor saved at path. A missing file is the zero

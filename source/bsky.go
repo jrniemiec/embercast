@@ -19,14 +19,24 @@ import (
 	"github.com/jrniemiec/embercast/internal/elog"
 )
 
-// JetstreamURL is the public Jetstream endpoint.
+// JetstreamURLs are the public Jetstream hosts, in the order read tries
+// them: us-west first, the region nearest the machine this runs on.
 //
 // Checked against the live service on 2026-11-10: `?cursor=N` resumes at
-// event N itself, and the cursor is global — jetstream2 returns the same
-// events for the same cursor — so any host can resume another's position.
-// The replay window was about 38 hours; a cursor older than that silently
-// starts at the oldest event Jetstream still has.
-const JetstreamURL = "wss://jetstream1.us-east.bsky.network/subscribe"
+// event N itself. The replay window was about 38 hours; a cursor older than
+// that silently starts at the oldest event Jetstream still has.
+//
+// Checked on 2026-11-14: a cursor is shared by the two hosts of one region,
+// but us-east and us-west number events differently, so an east cursor on a
+// west host starts at the oldest event. Every host also takes a time_us as
+// the cursor and starts at the first event at or after it; that is what a
+// resume on another host uses (see endpoint).
+var JetstreamURLs = []string{
+	"wss://jetstream1.us-west.bsky.network/subscribe",
+	"wss://jetstream2.us-west.bsky.network/subscribe",
+	"wss://jetstream1.us-east.bsky.network/subscribe",
+	"wss://jetstream2.us-east.bsky.network/subscribe",
+}
 
 // Defaults for the Bsky fields, which the config file can change. Starting
 // values: the stats line counts every drop by reason, so these get tuned from
@@ -40,7 +50,20 @@ const (
 	DefaultHealthyAfter = time.Minute      // a connection up this long resets the retry delay
 	DefaultLostWarn     = 10 * time.Second // a resume skipping more than this of the stream lost data
 	DefaultStatsEvery   = time.Minute
+
+	// DefaultFailoverAfter is how many connections in a row may fail —
+	// deliver nothing, or stall within HealthyAfter — before read moves to
+	// the next host: about 2 minutes with the default timeout and retries.
+	// On 2026-11-13 jetstream1.us-east accepted every connection and sent
+	// nothing for 5h40m.
+	DefaultFailoverAfter = 3
 )
+
+// switchRollback is how far before the last event a resume on another host
+// starts. Hosts stamp time_us when they receive an event, so one post's
+// time_us differs between them (by 92 ms between regions when checked); the
+// posts re-read are removed downstream by URI.
+const switchRollback = 10 * time.Second
 
 // maxSkew is how far createdAt may be from arrival before it is not trusted.
 // Not configurable: it guards the time windows downstream, not this reader.
@@ -56,23 +79,27 @@ const (
 )
 
 // Bsky reads Bluesky posts from Jetstream. Every zero field takes its
-// default: JetstreamURL, or the Default constant of the same name.
+// default: JetstreamURLs, or the Default constant of the same name.
 type Bsky struct {
-	URL          string
-	Lang         string        // the declared language to keep; "en" also keeps "en-US", "en-GB"
-	MinRunes     int           // shorter posts are dropped
-	ReadTimeout  time.Duration // silence this long means the connection is dead
-	FirstRetry   time.Duration // the first reconnect delay; it doubles up to MaxRetry
-	MaxRetry     time.Duration
-	HealthyAfter time.Duration // a connection up this long resets the retry delay
-	LostWarn     time.Duration // a resume losing more than this logs a WARN
-	StatsEvery   time.Duration // how often the stats line is written
+	URLs          []string      // hosts, tried in order; the first is the primary
+	FailoverAfter int           // connections in a row delivering nothing before moving to the next host
+	Lang          string        // the declared language to keep; "en" also keeps "en-US", "en-GB"
+	MinRunes      int           // shorter posts are dropped
+	ReadTimeout   time.Duration // silence this long means the connection is dead
+	FirstRetry    time.Duration // the first reconnect delay; it doubles up to MaxRetry
+	MaxRetry      time.Duration
+	HealthyAfter  time.Duration // a connection up this long resets the retry delay
+	LostWarn      time.Duration // a resume losing more than this logs a WARN
+	StatsEvery    time.Duration // how often the stats line is written
 }
 
 // withDefaults returns b with every zero field set to its default.
 func (b Bsky) withDefaults() Bsky {
-	if b.URL == "" {
-		b.URL = JetstreamURL
+	if len(b.URLs) == 0 {
+		b.URLs = JetstreamURLs
+	}
+	if b.FailoverAfter == 0 {
+		b.FailoverAfter = DefaultFailoverAfter
 	}
 	if b.Lang == "" {
 		b.Lang = DefaultLang
@@ -101,36 +128,46 @@ func (b Bsky) withDefaults() Bsky {
 	return b
 }
 
-// Emit receives each post that passed the filter, with the cursor and
-// time_us of its Jetstream event. The caller saves both once the post is
-// safely written, and passes them back to Run after a restart.
-type Emit func(p bus.Post, cursor, timeUS int64) error
+// Emit receives each post that passed the filter, with the position of its
+// Jetstream event. The caller saves it once the post is safely written, and
+// passes it back to Run after a restart.
+type Emit func(p bus.Post, at BskyCursor) error
 
-// Run reads posts from cursor onwards — 0 means the live edge — and calls
-// emit for each one, reconnecting whenever the connection drops. timeUS is
-// the saved cursor's time_us, 0 if unknown; it is compared with the first
-// event after the cursor to detect data lost past the replay window. Run
-// returns nil when ctx is cancelled, and the error when emit fails: a sink
-// that cannot write is not fixed by reconnecting.
-func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
+// Run reads posts after from — the zero cursor means the live edge — and
+// calls emit for each one, reconnecting whenever the connection drops.
+// from.TimeUS is compared with the first event read to detect data lost
+// past the replay window.
+//
+// Run starts on the first host. After FailoverAfter connections in a row
+// fail — refused, silent, or stalled before HealthyAfter — it moves to the
+// next host, wrapping around, and stays there until that one fails too.
+//
+// Run returns nil when ctx is cancelled, and the error when emit fails: a
+// sink that cannot write is not fixed by reconnecting.
+func (b *Bsky) Run(ctx context.Context, from BskyCursor, emit Emit) error {
 	log := elog.Default().With(elog.Source, "bsky")
 	st := newStats()
 	defer st.write(log)
 
 	cfg := b.withDefaults()
-	pos := position{cursor, timeUS}
+	pos := from
+	host, failures := 0, 0
 	delay := cfg.FirstRetry
 	for {
+		u := cfg.URLs[host]
+		hlog := log.With("url", u)
+		endpoint, exact := cfg.endpoint(u, pos)
 		started := time.Now()
-		c, _, err := websocket.Dial(ctx, cfg.endpoint(pos.cursor), nil)
+		n := 0
+		c, _, err := websocket.Dial(ctx, endpoint, nil)
 		if err != nil {
 			err = fmt.Errorf("dial: %w", err)
 		} else {
 			c.SetReadLimit(1 << 20) // the default 32 KB is smaller than some posts with embeds
-			if pos.cursor == 0 {
-				log.Info(elog.MsgConnected, elog.Cursor, "live")
+			if pos == (BskyCursor{}) {
+				hlog.Info(elog.MsgConnected, elog.Cursor, "live")
 			}
-			err = readLoop(ctx, c, &cfg, &pos, emit, log, st)
+			n, err = readLoop(ctx, c, &cfg, u, exact, &pos, emit, hlog, st)
 			c.CloseNow()
 		}
 		if ctx.Err() != nil {
@@ -144,8 +181,25 @@ func (b *Bsky) Run(ctx context.Context, cursor, timeUS int64, emit Emit) error {
 		if time.Since(started) >= cfg.HealthyAfter {
 			delay = cfg.FirstRetry
 		}
-		log.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.cursor)
-		log.Info(elog.MsgReconnecting, "in", delay.String())
+		hlog.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.Cursor)
+
+		// A connection fails the host if it delivered nothing, or if it
+		// stalled before it was healthy: a host that sends a few seconds and
+		// then goes quiet, over and over, falls further behind each time.
+		// Jetstream's routine disconnects come after minutes, and end with
+		// a close, not a timeout.
+		stalled := time.Since(started) < cfg.HealthyAfter && errors.Is(err, context.DeadlineExceeded)
+		if n > 0 && !stalled {
+			failures = 0
+		} else {
+			failures++
+		}
+		if failures >= cfg.FailoverAfter && len(cfg.URLs) > 1 {
+			next := (host + 1) % len(cfg.URLs)
+			hlog.Warn(elog.MsgFailover, "to", cfg.URLs[next], "failures", failures)
+			host, failures, delay = next, 0, cfg.FirstRetry
+		}
+		hlog.Info(elog.MsgReconnecting, "in", delay.String())
 		select {
 		case <-ctx.Done():
 			return nil
@@ -160,22 +214,20 @@ type sinkError struct{ err error }
 
 func (e sinkError) Error() string { return "emit: " + e.err.Error() }
 
-// position is the last event read: where a reconnect resumes.
-type position struct {
-	cursor, timeUS int64
-}
-
-// readLoop reads events from one connection until it fails. *pos advances
-// past every event read, kept or dropped, so a reconnect does not re-read
-// events the filter already rejected. b has its defaults filled in.
-func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, emit Emit, log *elog.Logger, st *stats) error {
-	resuming := pos.cursor != 0
+// readLoop reads events from one connection to host u until it fails, and
+// returns how many new events it read. *pos advances past every event read,
+// kept or dropped, so a reconnect does not re-read events the filter already
+// rejected. exact says the connection resumed at pos's own cursor, which
+// Jetstream sends again. b has its defaults filled in.
+func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact bool, pos *BskyCursor, emit Emit, log *elog.Logger, st *stats) (int, error) {
+	resuming := *pos != (BskyCursor{})
+	n := 0
 	for {
 		rctx, cancel := context.WithTimeout(ctx, b.ReadTimeout)
 		_, data, err := c.Read(rctx)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("read: %w", err)
+			return n, fmt.Errorf("read: %w", err)
 		}
 
 		var ev jetstreamEvent
@@ -183,16 +235,19 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, em
 			st.drop(dropBadJSON)
 			continue
 		}
-		// Resuming at N re-sends event N, which was handled last time.
-		if ev.Cursor <= pos.cursor {
+		// Resuming at N re-sends event N, which was handled last time. Only
+		// on the host that numbered it: another host's cursors are not
+		// comparable.
+		if exact && ev.Cursor <= pos.Cursor {
 			continue
 		}
+		n++
 		if resuming {
 			var saved time.Time
-			if pos.timeUS != 0 {
-				saved = time.UnixMicro(pos.timeUS)
+			if pos.TimeUS != 0 {
+				saved = time.UnixMicro(pos.TimeUS)
 			}
-			logResumed(log, pos.cursor, saved, time.UnixMicro(ev.TimeUS), b.LostWarn)
+			logResumed(log, pos.Cursor, saved, time.UnixMicro(ev.TimeUS), b.LostWarn)
 			resuming = false
 		}
 
@@ -208,15 +263,15 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, pos *position, em
 				elog.TraceSample(elog.MsgItemRead, elog.Source, "bsky", elog.Cursor, ev.Cursor,
 					"uri", p.URI, "lang", p.Lang, "text", p.Text)
 			}
-			if err := emit(p, ev.Cursor, ev.TimeUS); err != nil {
-				return sinkError{err}
+			if err := emit(p, BskyCursor{ev.Cursor, ev.TimeUS, u}); err != nil {
+				return n, sinkError{err}
 			}
 			st.kept++
 			if clamped {
 				st.clamped++
 			}
 		}
-		*pos = position{ev.Cursor, ev.TimeUS}
+		*pos = BskyCursor{ev.Cursor, ev.TimeUS, u}
 
 		if time.Since(st.since) >= b.StatsEvery {
 			st.write(log)
@@ -246,16 +301,26 @@ func logResumed(log *elog.Logger, cursor any, saved, first time.Time, lostWarn t
 	log.Info(elog.MsgResumed, args...)
 }
 
-func (b *Bsky) endpoint(cursor int64) string {
-	base := b.URL
-	if base == "" {
-		base = JetstreamURL
-	}
+// endpoint returns the URL to dial on host u to resume after at, and
+// whether the resume is exact. On the host at came from, it resumes at the
+// cursor itself. On any other host — after a failover, or a restart that
+// saved a cursor elsewhere — the cursor means nothing, so it resumes by time:
+// at.TimeUS less switchRollback, which re-reads a few seconds of posts
+// rather than skip any.
+func (b *Bsky) endpoint(u string, at BskyCursor) (string, bool) {
 	q := url.Values{"wantedCollections": {"app.bsky.feed.post"}}
-	if cursor > 0 {
-		q.Set("cursor", strconv.FormatInt(cursor, 10))
+	exact := false
+	switch {
+	case at.Cursor > 0 && at.URL == u:
+		q.Set("cursor", strconv.FormatInt(at.Cursor, 10))
+		exact = true
+	case at.TimeUS > 0:
+		q.Set("cursor", strconv.FormatInt(at.TimeUS-switchRollback.Microseconds(), 10))
+	case at.Cursor > 0: // no time to go by: the cursor is the best there is
+		q.Set("cursor", strconv.FormatInt(at.Cursor, 10))
+		exact = true
 	}
-	return base + "?" + q.Encode()
+	return u + "?" + q.Encode(), exact
 }
 
 // jetstreamEvent is one item on the stream. "Event" is Jetstream's own term;

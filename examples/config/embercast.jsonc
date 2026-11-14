@@ -41,7 +41,19 @@
 
   "bsky": {
     "dir": "local/data/raw/bsky", // -sink=file: YYYY-MM-DD.jsonl per UTC day
-    "url": "wss://jetstream1.us-east.bsky.network/subscribe",
+    // Jetstream hosts, tried in order; read starts on the first. A cursor
+    // only applies on its own host, so moving to another resumes by time,
+    // 10 s early.
+    "urls": [
+      "wss://jetstream1.us-west.bsky.network/subscribe",
+      "wss://jetstream2.us-west.bsky.network/subscribe",
+      "wss://jetstream1.us-east.bsky.network/subscribe",
+      "wss://jetstream2.us-east.bsky.network/subscribe",
+    ],
+    // Move to the next host after this many connections in a row fail:
+    // refused, silent, or stalled before healthy_after. ~2 minutes at the
+    // default timeout.
+    "failover_after": 3,
     "lang": "en",                  // declared language to keep; "en" also keeps en-US, en-GB
     "min_runes": 32,               // shorter posts rarely say what happened
 

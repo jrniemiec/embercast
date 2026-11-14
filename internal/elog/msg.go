@@ -22,6 +22,7 @@ const (
 	MsgConnected    = "source connected"
 	MsgDisconnected = "source disconnected"
 	MsgReconnecting = "source reconnecting"
+	MsgFailover     = "source failover" // moving to the next host; carries url, to, failures
 	MsgResumed      = "source resumed"
 	MsgCursorLoaded = "cursor loaded"
 	MsgCursorSaved  = "cursor saved"

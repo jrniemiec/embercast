@@ -38,6 +38,15 @@ Within Jetstream's ~38 h replay window nothing is lost. Posts written after
 the last save are written again on restart; duplicates are removed
 downstream by URI.
 
+Jetstream has several public hosts (bsky.urls), and read starts on the
+first, %s.
+After %d connections in a row fail — refused, silent, or stalled within
+bsky.healthy_after (bsky.failover_after) — it moves to the next host and
+logs "source failover".
+A cursor only applies on the host that gave it, so on another host, or
+after a restart whose cursor came from another host, read resumes by time,
+10 s early: those posts are written again.
+
 If Kafka does not answer at startup, or does not acknowledge within %s
 (kafka.flush_timeout), read exits with an error and without saving the
 cursor; restart it once Kafka is back.
@@ -50,7 +59,7 @@ Nothing per post is logged below -log-level trace; at trace every post is
 logged as "item read" or "item dropped by filter" with the reason, until
 log.trace_auto_off (%s) drops the level back to info.
 
-The other bsky.* settings (url, timeouts, retries) are in the config file;
+The other bsky.* settings (timeouts, retries) are in the config file;
 embercast config | jq .bsky shows them.
 
 flags (defaults from the config):
@@ -128,7 +137,9 @@ func readBsky(args []string, cfg config.Config) error {
 	path := filepath.Join(cfg.Paths.RunDir, "bsky.cursor")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes, bus.TopicPosts,
-			cfg.Bsky.CheckpointEvery, path, cfg.Bsky.LostWarn, cfg.Kafka.FlushTimeout, cfg.Log.TraceAutoOff)
+			cfg.Bsky.CheckpointEvery, path, cfg.Bsky.LostWarn,
+			cfg.Bsky.URLs[0], cfg.Bsky.FailoverAfter,
+			cfg.Kafka.FlushTimeout, cfg.Log.TraceAutoOff)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, readExamples)
 	}
@@ -148,7 +159,7 @@ func readBsky(args []string, cfg config.Config) error {
 	case "stdout":
 		sink := source.NewStdoutSink()
 		defer sink.Close()
-		return b.Run(ctx, 0, 0, func(p bus.Post, _, _ int64) error {
+		return b.Run(ctx, source.BskyCursor{}, func(p bus.Post, _ source.BskyCursor) error {
 			return sink.Write(p)
 		})
 	case "kafka", "file":
@@ -171,7 +182,7 @@ func readBsky(args []string, cfg config.Config) error {
 	if cur.Cursor == 0 {
 		elog.Info(elog.MsgCursorLoaded, elog.Cursor, "none", elog.Path, path)
 	} else {
-		elog.Info(elog.MsgCursorLoaded, elog.Cursor, cur.Cursor, elog.Path, path,
+		elog.Info(elog.MsgCursorLoaded, elog.Cursor, cur.Cursor, "url", cur.URL, elog.Path, path,
 			"age", time.Since(time.UnixMicro(cur.TimeUS)).Round(time.Second).String())
 	}
 	cp := &source.Checkpointer{
@@ -180,11 +191,11 @@ func readBsky(args []string, cfg config.Config) error {
 		Every: cfg.Bsky.CheckpointEvery.D(),
 	}
 
-	err = b.Run(ctx, cur.Cursor, cur.TimeUS, func(p bus.Post, cursor, timeUS int64) error {
+	err = b.Run(ctx, cur, func(p bus.Post, at source.BskyCursor) error {
 		if err := sink.Write(p); err != nil {
 			return err
 		}
-		cur = source.BskyCursor{Cursor: cursor, TimeUS: timeUS}
+		cur = at
 		return cp.Maybe()
 	})
 	if err != nil {
