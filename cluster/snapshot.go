@@ -1,0 +1,45 @@
+package cluster
+
+import (
+	"slices"
+
+	"github.com/jrniemiec/embercast/bus"
+)
+
+// Snapshot returns u's cluster as it stands, as a message for
+// bsky.clusters. Title, category, keywords and entities stay empty until
+// classify fills them. An end update has Rising false.
+func Snapshot(u Update) bus.Cluster {
+	c := u.Cluster
+	samples := make([]string, len(c.Samples))
+	for i, s := range c.Samples {
+		samples[i] = s.URI
+	}
+	return bus.Cluster{
+		V:        bus.ClusterV,
+		At:       c.Last,
+		ID:       c.ID,
+		Centroid: slices.Clone(c.centroid), // the cluster keeps moving it
+		Posts:    c.Posts(),
+		Authors:  c.Authors(),
+		Burst:    u.Score.Ratio,
+		Rising:   c.Rising,
+		Samples:  samples,
+	}
+}
+
+// Writer takes messages; bus.Producer is one.
+type Writer interface {
+	Write(m bus.Message) error
+}
+
+// Publish writes a snapshot of each update, in order, and stops at the
+// first error.
+func Publish(w Writer, ups []Update) error {
+	for _, u := range ups {
+		if err := w.Write(Snapshot(u)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

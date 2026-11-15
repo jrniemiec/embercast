@@ -140,7 +140,7 @@ type Cluster struct {
 	Category string    `json:"category"` // politics, tech, …
 	Keywords []string  `json:"keywords"` // for the match pre-filter
 	Entities []string  `json:"entities"` // for the match score
-	Centroid []float32 `json:"centroid"` // mean of the member vectors, normalized
+	Centroid Floats    `json:"centroid"` // mean of the member vectors, normalized; base64 like Vector
 	Posts    int       `json:"posts"`    // in the window
 	Authors  int       `json:"authors"`  // distinct, in the window: one bot is one voice
 	Burst    float64   `json:"burst"`    // burst score: how far above this cluster's baseline
