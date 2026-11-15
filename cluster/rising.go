@@ -9,8 +9,10 @@ import (
 
 // Tracker runs burst over the clusters of a Set: each post counts one for
 // its cluster, and each closed bucket scores every cluster against its own
-// baseline. A cluster is rising from burst's Start until its End. It is not
-// safe for concurrent use.
+// baseline. A cluster is rising while burst says it is bursting and it has
+// at least MinAuthors distinct authors in the window, so one account
+// posting a lot (a bot, a shop) never rises. It is not safe for concurrent
+// use.
 type Tracker struct {
 	set     *Set
 	counter *burst.Counter
@@ -40,7 +42,7 @@ type Update struct {
 
 // Tick closes every bucket that ends at or before now, sets each cluster's
 // Score and Rising, and returns the updates of rising clusters: start,
-// continue and end, oldest first within a cluster. Then it evicts clusters
+// continue and end of rising (not of burst), oldest first within a cluster. Then it evicts clusters
 // as Set.Evict does, forgets their burst counters and returns them too.
 func (t *Tracker) Tick(now time.Time) (ups []Update, evicted []*Cluster) {
 	for _, r := range t.counter.Advance(now) {
@@ -51,10 +53,20 @@ func (t *Tracker) Tick(now time.Time) (ups []Update, evicted []*Cluster) {
 		c.Score = r.Score
 		switch r.Change {
 		case burst.Start:
-			c.Rising = true
+			c.bursting = true
 		case burst.End:
-			c.Rising = false
-		case burst.Quiet:
+			c.bursting = false
+		}
+		was := c.Rising
+		c.Rising = c.bursting && c.Authors() >= t.set.cfg.MinAuthors
+		switch {
+		case c.Rising && !was:
+			r.Change = burst.Start
+		case c.Rising:
+			r.Change = burst.Continue
+		case was:
+			r.Change = burst.End
+		default:
 			continue
 		}
 		ups = append(ups, Update{Cluster: c, Result: r})

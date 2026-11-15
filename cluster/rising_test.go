@@ -78,3 +78,50 @@ func TestEvictedClusterForgotten(t *testing.T) {
 		t.Fatalf("evicted %v, burst keys %d; want the singleton gone from both", evicted, tr.counter.Len())
 	}
 }
+
+// TestFewAuthorsNeverRise sends the same spike as TestStoryRisesAndEnds
+// from 1 and then 4 authors: burst fires, but the cluster does not rise.
+func TestFewAuthorsNeverRise(t *testing.T) {
+	for _, authors := range []int{1, DefaultMinAuthors - 1} {
+		r := rand.New(rand.NewPCG(15, 16))
+		tr := NewTracker(DefaultConfig(), burst.DefaultConfig())
+		for b := range 8 {
+			at := t0.Add(time.Duration(b) * DefaultBucket)
+			for i := range 20 {
+				v := post(r, 1, fmt.Sprintf("bot%d", i%authors), at.Add(time.Duration(i)*time.Second))
+				if _, _, err := tr.Add(v, v.At); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ups, _ := tr.Tick(at.Add(DefaultBucket)); len(ups) != 0 {
+				t.Fatalf("%d authors: bucket %d: %d updates, want none", authors, b, len(ups))
+			}
+		}
+	}
+}
+
+// TestRisesWhenAuthorsArrive: a burst from one author rises once a fifth
+// author has posted, and the update says start.
+func TestRisesWhenAuthorsArrive(t *testing.T) {
+	r := rand.New(rand.NewPCG(17, 18))
+	tr := NewTracker(DefaultConfig(), burst.DefaultConfig())
+	var got []burst.Change
+	for b := range 4 {
+		at := t0.Add(time.Duration(b) * DefaultBucket)
+		for i := range 20 {
+			author := "bot"
+			if b == 2 && i < DefaultMinAuthors-1 {
+				author = fmt.Sprintf("a%d", i)
+			}
+			v := post(r, 1, author, at.Add(time.Duration(i)*time.Second))
+			tr.Add(v, v.At)
+		}
+		ups, _ := tr.Tick(at.Add(DefaultBucket))
+		for _, u := range ups {
+			got = append(got, u.Change)
+		}
+	}
+	if len(got) != 2 || got[0] != burst.Start || got[1] != burst.Continue {
+		t.Fatalf("changes %v, want [start continue] from bucket 2", got)
+	}
+}

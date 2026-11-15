@@ -19,6 +19,7 @@ const (
 	DefaultBucket       = 5 * time.Minute
 	DefaultSingletonTTL = 30 * time.Minute
 	DefaultSamples      = 5
+	DefaultMinAuthors   = 5
 )
 
 // Config sets the join threshold, the window and eviction.
@@ -28,13 +29,14 @@ type Config struct {
 	Bucket       time.Duration // window bucket width; the window drops one bucket at a time
 	SingletonTTL time.Duration // a cluster nobody joined is evicted after this long
 	Samples      int           // example posts kept per cluster
+	MinAuthors   int           // a bursting cluster rises only with this many distinct authors in the window
 }
 
 // DefaultConfig returns the defaults above.
 func DefaultConfig() Config {
 	return Config{
 		Threshold: DefaultThreshold, Window: DefaultWindow, Bucket: DefaultBucket,
-		SingletonTTL: DefaultSingletonTTL, Samples: DefaultSamples,
+		SingletonTTL: DefaultSingletonTTL, Samples: DefaultSamples, MinAuthors: DefaultMinAuthors,
 	}
 }
 
@@ -51,6 +53,8 @@ func (c Config) Validate() error {
 		return errors.New("singleton_ttl must be positive and at most window")
 	case c.Samples < 0:
 		return errors.New("samples must not be negative")
+	case c.MinAuthors < 1:
+		return errors.New("min_authors must be at least 1")
 	}
 	return nil
 }

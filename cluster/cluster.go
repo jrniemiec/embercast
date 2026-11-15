@@ -22,9 +22,10 @@ type Cluster struct {
 	Last    time.Time   // event time of the newest post
 	Total   int         // posts ever joined, outside the window too
 	Samples []Sample    // the first posts from distinct authors, up to Config.Samples
-	Rising  bool        // a burst started and has not ended; set by Tracker
+	Rising  bool        // bursting, with at least Config.MinAuthors authors; set by Tracker
 	Score   burst.Score // from the last closed bucket; set by Tracker
 
+	bursting bool      // between burst's Start and End
 	sum      []float32 // sum of the member vectors
 	centroid []float32 // sum, normalized
 	win      Window
