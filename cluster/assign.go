@@ -59,11 +59,12 @@ func (c Config) Validate() error {
 type Set struct {
 	cfg  Config
 	live []*Cluster // every post is compared with all of them
-	dims int        // vector length, fixed by the first post
+	byID map[string]*Cluster
+	dims int // vector length, fixed by the first post
 }
 
 // NewSet returns an empty Set; cfg must be valid.
-func NewSet(cfg Config) *Set { return &Set{cfg: cfg} }
+func NewSet(cfg Config) *Set { return &Set{cfg: cfg, byID: make(map[string]*Cluster)} }
 
 // Assign puts v into the nearest cluster, or into a new one if none is at
 // the threshold. now is the current time: a post dated after it counts as
@@ -76,10 +77,7 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 	if len(v.Vector) != s.dims {
 		return nil, false, fmt.Errorf("vector length %d, want %d (model %q)", len(v.Vector), s.dims, v.Model)
 	}
-	at := v.At
-	if at.After(now) {
-		at = now
-	}
+	at := postTime(v, now)
 	if !at.After(now.Add(-s.cfg.Window)) {
 		return nil, false, nil
 	}
@@ -90,7 +88,16 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 	}
 	c = newCluster(v, at, s.cfg)
 	s.live = append(s.live, c)
+	s.byID[c.ID] = c
 	return c, true, nil
+}
+
+// postTime is v's time, or now if v is dated after now.
+func postTime(v bus.Vector, now time.Time) time.Time {
+	if v.At.After(now) {
+		return now
+	}
+	return v.At
 }
 
 func (s *Set) nearest(v []float32) (*Cluster, float32) {
@@ -115,6 +122,7 @@ func (s *Set) Evict(now time.Time) []*Cluster {
 		c.win.Expire(from)
 		if c.Posts() == 0 || (c.Total == 1 && now.Sub(c.Born) >= s.cfg.SingletonTTL) {
 			out = append(out, c)
+			delete(s.byID, c.ID)
 			continue
 		}
 		kept = append(kept, c)
@@ -123,6 +131,9 @@ func (s *Set) Evict(now time.Time) []*Cluster {
 	s.live = kept
 	return out
 }
+
+// Get returns the live cluster with id, or nil.
+func (s *Set) Get(id string) *Cluster { return s.byID[id] }
 
 // Len returns the number of live clusters.
 func (s *Set) Len() int { return len(s.live) }

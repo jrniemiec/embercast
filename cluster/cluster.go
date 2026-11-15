@@ -10,17 +10,20 @@ import (
 	"encoding/hex"
 	"time"
 
+	"github.com/jrniemiec/embercast/burst"
 	"github.com/jrniemiec/embercast/bus"
 	"github.com/jrniemiec/embercast/embed"
 )
 
 // Cluster is a group of similar posts.
 type Cluster struct {
-	ID      string    // from the first post's URI, so a replay gives the same IDs
-	Born    time.Time // event time of the first post
-	Last    time.Time // event time of the newest post
-	Total   int       // posts ever joined, outside the window too
-	Samples []Sample  // the first posts from distinct authors, up to Config.Samples
+	ID      string      // from the first post's URI, so a replay gives the same IDs
+	Born    time.Time   // event time of the first post
+	Last    time.Time   // event time of the newest post
+	Total   int         // posts ever joined, outside the window too
+	Samples []Sample    // the first posts from distinct authors, up to Config.Samples
+	Rising  bool        // a burst started and has not ended; set by Tracker
+	Score   burst.Score // from the last closed bucket; set by Tracker
 
 	sum      []float32 // sum of the member vectors
 	centroid []float32 // sum, normalized
