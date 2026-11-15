@@ -2,6 +2,7 @@ package embed
 
 import (
 	"math"
+	"math/rand/v2"
 	"testing"
 )
 
@@ -39,5 +40,41 @@ func TestCentroid(t *testing.T) {
 	}
 	if Centroid(nil) != nil {
 		t.Error("Centroid(nil) not nil")
+	}
+}
+
+// dotSimple is Dot without the four sums, as the reference.
+func dotSimple(a, b []float32) float32 {
+	var s float32
+	for i := range a {
+		s += a[i] * b[i]
+	}
+	return s
+}
+
+func randVec(r *rand.Rand, n int) []float32 {
+	v := make([]float32, n)
+	for i := range v {
+		v[i] = float32(r.NormFloat64())
+	}
+	Normalize(v)
+	return v
+}
+
+func TestDotMatchesSimple(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, n := range []int{0, 1, 3, 4, 5, 7, 8, 9, 511, 512, 1536} {
+		a, b := randVec(r, n), randVec(r, n)
+		if got, want := Dot(a, b), dotSimple(a, b); !near(got, want) {
+			t.Errorf("n=%d: Dot = %v, want %v", n, got, want)
+		}
+	}
+}
+
+func BenchmarkDot512(b *testing.B) {
+	r := rand.New(rand.NewPCG(1, 2))
+	x, y := randVec(r, 512), randVec(r, 512)
+	for b.Loop() {
+		Dot(x, y)
 	}
 }

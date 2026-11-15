@@ -1,0 +1,86 @@
+// Package cluster groups post vectors into clusters as they arrive: each post
+// joins the cluster whose centroid is most similar, if the cosine similarity
+// is at least the threshold, or starts a new cluster (online leader
+// clustering). Posts and distinct authors are counted over a rolling window
+// of time buckets, so clusters that go quiet can be evicted.
+package cluster
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"time"
+
+	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/embed"
+)
+
+// Cluster is a group of similar posts.
+type Cluster struct {
+	ID      string    // from the first post's URI, so a replay gives the same IDs
+	Born    time.Time // event time of the first post
+	Last    time.Time // event time of the newest post
+	Total   int       // posts ever joined, outside the window too
+	Samples []Sample  // the first posts from distinct authors, up to Config.Samples
+
+	sum      []float32 // sum of the member vectors
+	centroid []float32 // sum, normalized
+	win      Window
+}
+
+// Sample is one example post.
+type Sample struct {
+	URI    string
+	Author string
+	Text   string
+}
+
+func newCluster(v bus.Vector, at time.Time, cfg Config) *Cluster {
+	h := sha256.Sum256([]byte(v.URI))
+	c := &Cluster{
+		ID:       "c" + hex.EncodeToString(h[:6]),
+		Born:     at,
+		sum:      make([]float32, len(v.Vector)),
+		centroid: make([]float32, len(v.Vector)),
+		win:      NewWindow(cfg.Bucket),
+	}
+	c.add(v, at, cfg)
+	return c
+}
+
+// add puts v into the cluster and moves the centroid towards it. The
+// centroid is the mean of every post ever joined, not only those in the
+// window, so it moves less as the cluster grows.
+func (c *Cluster) add(v bus.Vector, at time.Time, cfg Config) {
+	for i, x := range v.Vector {
+		c.sum[i] += x
+	}
+	copy(c.centroid, c.sum)
+	embed.Normalize(c.centroid)
+	c.Total++
+	if at.After(c.Last) {
+		c.Last = at
+	}
+	c.win.Add(at, v.Author)
+	if len(c.Samples) < cfg.Samples && !c.hasSample(v.Author) {
+		c.Samples = append(c.Samples, Sample{URI: v.URI, Author: v.Author, Text: v.Text})
+	}
+}
+
+func (c *Cluster) hasSample(author string) bool {
+	for _, s := range c.Samples {
+		if s.Author == author {
+			return true
+		}
+	}
+	return false
+}
+
+// Centroid returns the unit-length mean of the member vectors. The caller
+// must not change it.
+func (c *Cluster) Centroid() []float32 { return c.centroid }
+
+// Posts returns the posts in the window.
+func (c *Cluster) Posts() int { return c.win.Posts() }
+
+// Authors returns the distinct authors in the window.
+func (c *Cluster) Authors() int { return c.win.Authors() }

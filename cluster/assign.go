@@ -1,0 +1,131 @@
+package cluster
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/embed"
+)
+
+// Defaults. The threshold is from local/embercast-threshold.md: pairs of
+// posts at 0.70 to 0.80 are mostly the same story. A post compared with a
+// centroid scores higher than with any one member, so 0.70 against
+// centroids is looser than 0.70 between pairs; recheck on live data.
+const (
+	DefaultThreshold    = 0.70
+	DefaultWindow       = time.Hour
+	DefaultBucket       = 5 * time.Minute
+	DefaultSingletonTTL = 30 * time.Minute
+	DefaultSamples      = 5
+)
+
+// Config sets the join threshold, the window and eviction.
+type Config struct {
+	Threshold    float32       // a post joins the nearest cluster at this cosine similarity or above
+	Window       time.Duration // posts and authors are counted over this much event time
+	Bucket       time.Duration // window bucket width; the window drops one bucket at a time
+	SingletonTTL time.Duration // a cluster nobody joined is evicted after this long
+	Samples      int           // example posts kept per cluster
+}
+
+// DefaultConfig returns the defaults above.
+func DefaultConfig() Config {
+	return Config{
+		Threshold: DefaultThreshold, Window: DefaultWindow, Bucket: DefaultBucket,
+		SingletonTTL: DefaultSingletonTTL, Samples: DefaultSamples,
+	}
+}
+
+// Validate reports the first setting that would make the set misbehave.
+func (c Config) Validate() error {
+	switch {
+	case c.Threshold <= 0 || c.Threshold > 1:
+		return errors.New("threshold must be in (0, 1]")
+	case c.Bucket <= 0:
+		return errors.New("bucket must be positive")
+	case c.Window < c.Bucket:
+		return errors.New("window must be at least one bucket")
+	case c.SingletonTTL <= 0 || c.SingletonTTL > c.Window:
+		return errors.New("singleton_ttl must be positive and at most window")
+	case c.Samples < 0:
+		return errors.New("samples must not be negative")
+	}
+	return nil
+}
+
+// Set holds the live clusters. It is not safe for concurrent use.
+type Set struct {
+	cfg  Config
+	live []*Cluster // every post is compared with all of them
+	dims int        // vector length, fixed by the first post
+}
+
+// NewSet returns an empty Set; cfg must be valid.
+func NewSet(cfg Config) *Set { return &Set{cfg: cfg} }
+
+// Assign puts v into the nearest cluster, or into a new one if none is at
+// the threshold. now is the current time: a post dated after it counts as
+// posted now, and a post older than the window is dropped, returning a nil
+// cluster. It fails if v's vector length differs from the first post's.
+func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err error) {
+	if s.dims == 0 {
+		s.dims = len(v.Vector)
+	}
+	if len(v.Vector) != s.dims {
+		return nil, false, fmt.Errorf("vector length %d, want %d (model %q)", len(v.Vector), s.dims, v.Model)
+	}
+	at := v.At
+	if at.After(now) {
+		at = now
+	}
+	if !at.After(now.Add(-s.cfg.Window)) {
+		return nil, false, nil
+	}
+	best, sim := s.nearest(v.Vector)
+	if best != nil && sim >= s.cfg.Threshold {
+		best.add(v, at, s.cfg)
+		return best, false, nil
+	}
+	c = newCluster(v, at, s.cfg)
+	s.live = append(s.live, c)
+	return c, true, nil
+}
+
+func (s *Set) nearest(v []float32) (*Cluster, float32) {
+	var best *Cluster
+	var sim float32 = -2
+	for _, c := range s.live {
+		if d := embed.Dot(v, c.centroid); d > sim {
+			best, sim = c, d
+		}
+	}
+	return best, sim
+}
+
+// Evict drops posts older than the window as of now, then removes and
+// returns the clusters left empty and the singletons older than
+// SingletonTTL, so the caller can forget their burst counters.
+func (s *Set) Evict(now time.Time) []*Cluster {
+	from := now.Add(-s.cfg.Window)
+	var out []*Cluster
+	kept := s.live[:0]
+	for _, c := range s.live {
+		c.win.Expire(from)
+		if c.Posts() == 0 || (c.Total == 1 && now.Sub(c.Born) >= s.cfg.SingletonTTL) {
+			out = append(out, c)
+			continue
+		}
+		kept = append(kept, c)
+	}
+	clear(s.live[len(kept):])
+	s.live = kept
+	return out
+}
+
+// Len returns the number of live clusters.
+func (s *Set) Len() int { return len(s.live) }
+
+// Clusters returns the live clusters. The caller must not change the slice.
+func (s *Set) Clusters() []*Cluster { return s.live }

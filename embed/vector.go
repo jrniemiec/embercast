@@ -22,12 +22,23 @@ func Normalize(v []float32) bool {
 
 // Dot returns the dot product of a and b, which must have the same length.
 // For unit vectors it is the cosine: 1 is the same direction, 0 unrelated.
+// It keeps four independent sums so the CPU can overlap the additions
+// instead of waiting for each one; cluster calls it once per live cluster
+// for every post.
 func Dot(a, b []float32) float32 {
-	var s float32
-	for i := range a {
-		s += a[i] * b[i]
+	b = b[:len(a)] // lets the compiler drop the bounds checks on b
+	var s0, s1, s2, s3 float32
+	i := 0
+	for ; i+4 <= len(a); i += 4 {
+		s0 += a[i] * b[i]
+		s1 += a[i+1] * b[i+1]
+		s2 += a[i+2] * b[i+2]
+		s3 += a[i+3] * b[i+3]
 	}
-	return s
+	for ; i < len(a); i++ {
+		s0 += a[i] * b[i]
+	}
+	return s0 + s1 + s2 + s3
 }
 
 // Cosine returns the cosine similarity of a and b, of any length; 0 when
