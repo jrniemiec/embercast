@@ -5,7 +5,8 @@
 // Keep only the keys you change; a missing key keeps its default, and an
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
 // -run-dir, and each command's own (read bsky -lang, -dir; read wiki -dir;
-// work archive -dir, -roll; work embed -group, -from, -sink; topics -brokers).
+// work archive -dir, -roll; work embed -group, -from, -sink; work cluster
+// -group, -replay, -sink; topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
 // Paths are relative to the working directory. Durations are Go duration
@@ -113,5 +114,37 @@
     // behind and catches up. A bad key or request stops it.
     "first_retry": "1s",
     "max_retry": "1m0s",
+  },
+
+  // work cluster: groups post vectors into clusters and marks the rising ones.
+  "cluster": {
+    // A post joins the most similar cluster at this cosine similarity or
+    // above (pairs at 0.70-0.80 are mostly the same story), or starts one.
+    "threshold": 0.7,
+    "window": "1h0m0s",       // posts and distinct authors are counted over this much post time
+    "bucket": "5m0s",         // the window drops one bucket at a time
+    "singleton_ttl": "30m0s", // a cluster nobody joined is evicted after this long
+    "samples": 5,             // example posts kept per cluster, one per author
+    "min_authors": 5,         // a bursting cluster rises only with this many distinct authors
+    // Read again at every start, publishing nothing, to rebuild clusters and
+    // burst baselines; bsky.vectors keeps 24h.
+    "replay": "6h0m0s",
+  },
+
+  // The burst detector work cluster runs per cluster.
+  "burst": {
+    "bucket": "5m0s",      // posts are counted per bucket of post time
+    "recent": 3,           // closed buckets scored together: the last 15 minutes
+    "half_life": "6h0m0s", // the baseline moves half way to a new level in this long
+    "floor": 1,            // lowest baseline per bucket: what a new cluster is expected to get
+    // A burst starts when all three hold: burst score (recent posts over
+    // expected), z-score, and posts in the recent buckets.
+    "start_ratio": 3,
+    "start_z": 3,
+    "min_count": 10,
+    // It ends after the burst score stays below end_ratio for end_after
+    // buckets in a row.
+    "end_ratio": 1.5,
+    "end_after": 3,
   },
 }

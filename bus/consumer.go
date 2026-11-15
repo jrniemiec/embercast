@@ -40,14 +40,25 @@ type Consumer struct {
 // minute before the end, which is neither. Once the group has committed,
 // latest makes no difference.
 func NewConsumer(brokers []string, group, topic string, latest bool, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
+	reset := kgo.NewOffset().AtStart()
+	if latest {
+		reset = kgo.NewOffset().AtEnd()
+	}
+	return newConsumer(brokers, group, topic, reset, timeout, revoked)
+}
+
+// NewConsumerSince is NewConsumer for a group that never commits: every
+// start reads from the first message published at or after since, by Kafka
+// record time. work cluster uses it to rebuild its state by replay.
+func NewConsumerSince(brokers []string, group, topic string, since time.Time, timeout time.Duration) (*Consumer, error) {
+	return newConsumer(brokers, group, topic, kgo.NewOffset().AfterMilli(since.UnixMilli()), timeout, func([]int32) {})
+}
+
+func newConsumer(brokers []string, group, topic string, reset kgo.Offset, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
 	lost := func(_ context.Context, _ *kgo.Client, m map[string][]int32) {
 		if ps := m[topic]; len(ps) > 0 {
 			revoked(ps)
 		}
-	}
-	reset := kgo.NewOffset().AtStart()
-	if latest {
-		reset = kgo.NewOffset().AtEnd()
 	}
 	cl, err := kgo.NewClient(
 		kgo.SeedBrokers(brokers...),

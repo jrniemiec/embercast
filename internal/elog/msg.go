@@ -42,6 +42,9 @@ const (
 	MsgDuplicate      = "duplicate text skipped"
 	MsgClusterCreated = "cluster created"
 	MsgClusterRising  = "cluster rising"
+	MsgClusterEnded   = "cluster ended"    // stopped rising; carries rose_for
+	MsgReplayStarted  = "replay started"   // work cluster reading bsky.vectors again from since
+	MsgCaughtUp       = "replay caught up" // replay reached the live edge; publishing starts
 	MsgClusterMerged  = "clusters merged"
 	MsgClusterEvicted = "cluster evicted"
 	MsgClusterTitled  = "cluster titled"

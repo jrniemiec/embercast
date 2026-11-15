@@ -49,6 +49,11 @@ commands:
                 bsky.vectors: each post's text, author and a 512-number
                 vector. A new group starts at the newest post (-from).
                 embercast work embed -h for its flags.
+  work cluster  Group bsky.vectors into clusters and publish the rising ones
+                to bsky.clusters. State is in memory; every start replays
+                the last 6 h of vectors first, publishing nothing until it
+                logs "replay caught up". One copy runs at a time.
+                embercast work cluster -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -60,7 +65,7 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read gdelt, work cluster|wikiwatch|match,
+Planned, not implemented yet: read gdelt, work wikiwatch|match,
 web, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
@@ -102,6 +107,7 @@ Examples:
   embercast work archive                             archive bsky.posts as Parquet
   embercast work archive wiki.edits                  archive wiki.edits, as a second process
   embercast work embed                               embed new posts into bsky.vectors
+  embercast work cluster                             rising clusters into bsky.clusters
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file

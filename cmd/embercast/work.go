@@ -63,11 +63,12 @@ const workUsage = `usage: embercast work <worker> [flags]
 workers:
   archive   a topic (bsky.posts, wiki.edits) to Parquet files for DuckDB
   embed     bsky.posts to vectors on bsky.vectors, via OpenAI
+  cluster   bsky.vectors to rising clusters on bsky.clusters
 
 embercast work <worker> -h for a worker's flags.
 `
 
-// work runs a worker: archive or embed.
+// work runs a worker: archive, embed or cluster.
 func work(args []string, cfg config.Config) error {
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -78,12 +79,14 @@ func work(args []string, cfg config.Config) error {
 		return workArchive(args, cfg)
 	case "embed":
 		return workEmbed(args, cfg)
+	case "cluster":
+		return workCluster(args, cfg)
 	case "":
 		if wantsHelp(args) {
 			fmt.Fprint(os.Stderr, workUsage)
 			return flag.ErrHelp
 		}
-		return fmt.Errorf("work: name a worker: archive|embed")
+		return fmt.Errorf("work: name a worker: archive|embed|cluster")
 	default:
 		return fmt.Errorf("work %s: not implemented yet", name)
 	}

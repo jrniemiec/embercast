@@ -19,7 +19,9 @@ import (
 	"time"
 
 	"github.com/jrniemiec/embercast/archive"
+	"github.com/jrniemiec/embercast/burst"
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/cluster"
 	"github.com/jrniemiec/embercast/embed"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
@@ -39,6 +41,8 @@ type Config struct {
 	Wiki    Wiki    `json:"wiki"`
 	Archive Archive `json:"archive"`
 	Embed   Embed   `json:"embed"`
+	Cluster Cluster `json:"cluster"`
+	Burst   Burst   `json:"burst"`
 }
 
 // Paths are the directories every command shares.
@@ -126,6 +130,59 @@ type Embed struct {
 	Timeout     Duration `json:"timeout"`     // one call
 	FirstRetry  Duration `json:"first_retry"` // after a rate limit, 5xx or network error; doubles
 	MaxRetry    Duration `json:"max_retry"`
+}
+
+// Cluster configures work cluster. Every field but Replay maps onto
+// cluster.Config.
+type Cluster struct {
+	Threshold    float32  `json:"threshold"`     // cosine similarity a post needs to join a cluster
+	Window       Duration `json:"window"`        // posts and authors are counted over this much post time
+	Bucket       Duration `json:"bucket"`        // the window drops one bucket at a time
+	SingletonTTL Duration `json:"singleton_ttl"` // a cluster nobody joined is evicted after this long
+	Samples      int      `json:"samples"`       // example posts kept per cluster
+	MinAuthors   int      `json:"min_authors"`   // distinct authors a bursting cluster needs to rise
+	Replay       Duration `json:"replay"`        // bsky.vectors read again at every start, to rebuild clusters and baselines
+}
+
+// Burst configures the burst detector work cluster runs per cluster; it
+// maps onto burst.Config.
+type Burst struct {
+	Bucket     Duration `json:"bucket"`      // posts are counted per bucket of post time
+	Recent     int      `json:"recent"`      // closed buckets scored together
+	HalfLife   Duration `json:"half_life"`   // the baseline moves half way to a new level in this long
+	Floor      float64  `json:"floor"`       // lowest baseline per bucket, so a new cluster expects this many
+	StartRatio float64  `json:"start_ratio"` // a burst starts at this burst score ...
+	StartZ     float64  `json:"start_z"`     // ... and this z-score ...
+	MinCount   int      `json:"min_count"`   // ... with at least this many posts in the recent buckets
+	EndRatio   float64  `json:"end_ratio"`   // a burst ends after the burst score stays below this ...
+	EndAfter   int      `json:"end_after"`   // ... for this many buckets in a row
+}
+
+// Config returns the cluster settings c describes.
+func (c Cluster) Config() cluster.Config {
+	return cluster.Config{
+		Threshold:    c.Threshold,
+		Window:       c.Window.D(),
+		Bucket:       c.Bucket.D(),
+		SingletonTTL: c.SingletonTTL.D(),
+		Samples:      c.Samples,
+		MinAuthors:   c.MinAuthors,
+	}
+}
+
+// Config returns the burst settings b describes.
+func (b Burst) Config() burst.Config {
+	return burst.Config{
+		Bucket:     b.Bucket.D(),
+		Recent:     b.Recent,
+		HalfLife:   b.HalfLife.D(),
+		Floor:      b.Floor,
+		StartRatio: b.StartRatio,
+		StartZ:     b.StartZ,
+		MinCount:   b.MinCount,
+		EndRatio:   b.EndRatio,
+		EndAfter:   b.EndAfter,
+	}
 }
 
 // Source returns the reader b describes.
@@ -223,6 +280,26 @@ func Default() Config {
 			Timeout:     Duration(embed.DefaultTimeout),
 			FirstRetry:  Duration(embed.DefaultFirstRetry),
 			MaxRetry:    Duration(embed.DefaultMaxRetry),
+		},
+		Cluster: Cluster{
+			Threshold:    cluster.DefaultThreshold,
+			Window:       Duration(cluster.DefaultWindow),
+			Bucket:       Duration(cluster.DefaultBucket),
+			SingletonTTL: Duration(cluster.DefaultSingletonTTL),
+			Samples:      cluster.DefaultSamples,
+			MinAuthors:   cluster.DefaultMinAuthors,
+			Replay:       Duration(cluster.DefaultReplay),
+		},
+		Burst: Burst{
+			Bucket:     Duration(burst.DefaultBucket),
+			Recent:     burst.DefaultRecent,
+			HalfLife:   Duration(burst.DefaultHalfLife),
+			Floor:      burst.DefaultFloor,
+			StartRatio: burst.DefaultStartRatio,
+			StartZ:     burst.DefaultStartZ,
+			MinCount:   burst.DefaultMinCount,
+			EndRatio:   burst.DefaultEndRatio,
+			EndAfter:   burst.DefaultEndAfter,
 		},
 	}
 }
@@ -414,6 +491,16 @@ func (c Config) Validate() error {
 	}
 	if e.MaxRetry < e.FirstRetry {
 		bad("embed.max_retry", "%s is below first_retry %s", e.MaxRetry, e.FirstRetry)
+	}
+
+	if err := c.Cluster.Config().Validate(); err != nil {
+		bad("cluster", "%v", err)
+	}
+	if c.Cluster.Replay < 0 {
+		bad("cluster.replay", "%s is negative", c.Cluster.Replay)
+	}
+	if err := c.Burst.Config().Validate(); err != nil {
+		bad("burst", "%v", err)
 	}
 	return errors.Join(errs...)
 }

@@ -165,3 +165,26 @@ func TestDefaultConfigValid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestParallelScanMatchesSequential checks nearest's split scan against a
+// plain one on enough clusters to take the parallel path.
+func TestParallelScanMatchesSequential(t *testing.T) {
+	r := rand.New(rand.NewPCG(19, 20))
+	s := NewSet(DefaultConfig())
+	for range parallelFrom + 123 {
+		v := make([]float32, dims)
+		for i := range v {
+			v[i] = float32(r.NormFloat64())
+		}
+		embed.Normalize(v)
+		s.live = append(s.live, &Cluster{centroid: v})
+	}
+	for range 50 {
+		q := post(r, r.IntN(dims), "a", t0).Vector
+		got, gs := s.nearest(q)
+		want, ws := scan(s.live, q)
+		if got != want || gs != ws {
+			t.Fatalf("parallel %p %v, sequential %p %v", got, gs, want, ws)
+		}
+	}
+}

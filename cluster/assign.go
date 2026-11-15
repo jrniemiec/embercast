@@ -3,6 +3,8 @@ package cluster
 import (
 	"errors"
 	"fmt"
+	"runtime"
+	"sync"
 	"time"
 
 	"github.com/jrniemiec/embercast/bus"
@@ -20,6 +22,11 @@ const (
 	DefaultSingletonTTL = 30 * time.Minute
 	DefaultSamples      = 5
 	DefaultMinAuthors   = 5
+
+	// DefaultReplay is how much of bsky.vectors work cluster reads again at
+	// every start: one burst half-life, so a steady cluster's baseline is
+	// half way to its level and it does not rise falsely.
+	DefaultReplay = 6 * time.Hour
 )
 
 // Config sets the join threshold, the window and eviction.
@@ -104,10 +111,45 @@ func postTime(v bus.Vector, now time.Time) time.Time {
 	return v.At
 }
 
+// parallelFrom is the number of live clusters from which nearest splits the
+// scan across CPU cores; below it, starting goroutines costs more than it saves.
+const parallelFrom = 4096
+
+// nearest returns the live cluster whose centroid is most similar to v. With
+// many clusters it scans one share per CPU core at once; ties go to the
+// earlier cluster either way.
 func (s *Set) nearest(v []float32) (*Cluster, float32) {
+	n := runtime.GOMAXPROCS(0)
+	if len(s.live) < parallelFrom || n == 1 {
+		return scan(s.live, v)
+	}
+	best := make([]*Cluster, n)
+	sims := make([]float32, n)
+	share := (len(s.live) + n - 1) / n
+	var wg sync.WaitGroup
+	for i := range n {
+		lo, hi := i*share, min((i+1)*share, len(s.live))
+		if lo >= hi {
+			sims[i] = -2
+			continue
+		}
+		wg.Go(func() { best[i], sims[i] = scan(s.live[lo:hi], v) })
+	}
+	wg.Wait()
+	var b *Cluster
+	var sim float32 = -2
+	for i := range n {
+		if best[i] != nil && sims[i] > sim {
+			b, sim = best[i], sims[i]
+		}
+	}
+	return b, sim
+}
+
+func scan(cs []*Cluster, v []float32) (*Cluster, float32) {
 	var best *Cluster
 	var sim float32 = -2
-	for _, c := range s.live {
+	for _, c := range cs {
 		if d := embed.Dot(v, c.centroid); d > sim {
 			best, sim = c, d
 		}
