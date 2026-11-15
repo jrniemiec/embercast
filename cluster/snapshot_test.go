@@ -35,7 +35,7 @@ func TestSnapshot(t *testing.T) {
 	u := Update{Cluster: c, Result: burst.Result{Key: c.ID, Score: burst.Score{Ratio: 4.5}}}
 	m := Snapshot(u)
 	if m.V != bus.ClusterV || m.ID != c.ID || !m.At.Equal(t0.Add(2*time.Minute)) ||
-		m.Posts != 3 || m.Authors != 2 || m.Burst != 4.5 || !m.Rising || len(m.Samples) != 2 {
+		m.Posts != 3 || m.Authors != 2 || m.Burst != 4.5 || !m.Rising || len(m.Samples) != 2 || len(m.Texts) != 2 || m.Texts[0] != "text" {
 		t.Fatalf("snapshot %+v", m)
 	}
 	m.Centroid[0] += 1

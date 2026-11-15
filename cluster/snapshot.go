@@ -12,8 +12,9 @@ import (
 func Snapshot(u Update) bus.Cluster {
 	c := u.Cluster
 	samples := make([]string, len(c.Samples))
+	texts := make([]string, len(c.Samples))
 	for i, s := range c.Samples {
-		samples[i] = s.URI
+		samples[i], texts[i] = s.URI, s.Text
 	}
 	return bus.Cluster{
 		V:        bus.ClusterV,
@@ -25,6 +26,7 @@ func Snapshot(u Update) bus.Cluster {
 		Burst:    u.Score.Ratio,
 		Rising:   c.Rising,
 		Samples:  samples,
+		Texts:    texts,
 	}
 }
 

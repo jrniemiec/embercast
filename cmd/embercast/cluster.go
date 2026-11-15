@@ -46,7 +46,8 @@ State is in memory only. Every start reads the last %s of %s again
 their baselines; it logs "replay caught up" when it reaches the live edge,
 and publishing starts. Offsets are never committed. One copy runs at a time.
 
-Logs "cluster rising" (with the first example post's text) and
+Each message carries up to %d example posts (cluster.samples): URIs in
+samples, their text in texts. Logs "cluster rising" with the same texts, and
 "cluster ended"; the "stats" line every minute carries posts, live
 clusters, rising clusters and the time to add a post.
 
@@ -57,8 +58,8 @@ const clusterExamples = `
 examples:
   embercast work cluster
   embercast work cluster -sink=stdout -replay 1h | jq -c '{id, posts, authors, burst, rising}'
-  make -s kafka-tail TOPIC=bsky.clusters | jq -c '{at, id, posts, authors, burst, rising}'
-  jq -c 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, text}' local/logs/work-cluster.jsonl
+  make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
+  jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
 `
 
 // workCluster runs work cluster.
@@ -70,7 +71,7 @@ func workCluster(args []string, cfg config.Config) error {
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of "+bus.TopicVectors+" to read again at start (cluster.replay)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage, bus.TopicVectors, bus.TopicClusters,
-			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors)
+			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors, cc.Samples)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, clusterExamples)
 	}
@@ -266,12 +267,12 @@ func (r *clusterRun) tick(end time.Time) error {
 }
 
 func (r *clusterRun) logRising(c *cluster.Cluster) {
-	text := ""
-	if len(c.Samples) > 0 {
-		text = oneLine(c.Samples[0].Text)
+	texts := make([]string, len(c.Samples))
+	for i, s := range c.Samples {
+		texts[i] = oneLine(s.Text)
 	}
 	r.log.Info(elog.MsgClusterRising, elog.Cluster, c.ID, elog.Posts, c.Posts(), elog.Authors, c.Authors(),
-		elog.Burst, round2(c.Score.Ratio), "z", round2(c.Score.Z), "text", text)
+		elog.Burst, round2(c.Score.Ratio), "z", round2(c.Score.Z), "texts", texts)
 }
 
 func (r *clusterRun) logStats() {

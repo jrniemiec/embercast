@@ -146,6 +146,7 @@ type Cluster struct {
 	Burst    float64   `json:"burst"`    // burst score: how far above this cluster's baseline
 	Rising   bool      `json:"rising"`   // Burst crossed the threshold
 	Samples  []string  `json:"samples"`  // post URIs, the best examples
+	Texts    []string  `json:"texts"`    // the samples' text, in the same order: what the cluster is about
 }
 
 // Key returns the partition key: the cluster ID.
