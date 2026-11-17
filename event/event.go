@@ -51,6 +51,7 @@ type Sighting struct {
 	Voices    int       `json:"voices"`     // distinct authors or editors in its window
 	Burst     float64   `json:"burst"`      // burst score
 	Active    bool      `json:"active"`     // still rising or spiking
+	Vector    []float32 `json:"-"`          // unit length: a cluster's centroid, a page's text embedding; match only, not published
 }
 
 // Event states. An event opens unconfirmed, not "rising": a cluster's rising

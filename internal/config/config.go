@@ -28,6 +28,7 @@ import (
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/internal/watch"
+	"github.com/jrniemiec/embercast/match"
 	"github.com/jrniemiec/embercast/source"
 	"github.com/jrniemiec/embercast/wikiwatch"
 	"github.com/jrniemiec/llm"
@@ -52,6 +53,7 @@ type Config struct {
 	Wikiwatch Wikiwatch `json:"wikiwatch"`
 	Watch     Watch     `json:"watch"`
 	Event     Event     `json:"event"`
+	Match     Match     `json:"match"`
 }
 
 // Event configures the event state machine; it maps onto event.Config.
@@ -64,6 +66,17 @@ type Event struct {
 // Config returns the event settings e describes.
 func (e Event) Config() event.Config {
 	return event.Config{OpenWindow: e.OpenWindow.D(), FadeAfter: e.FadeAfter.D(), CloseAfter: e.CloseAfter.D()}
+}
+
+// Match configures work match's candidate rule; with Event it maps onto
+// match.Config.
+type Match struct {
+	MinCosine float64 `json:"min_cosine"` // a sighting and an open event this similar are candidates without a shared word
+}
+
+// Config returns the match settings m and e describe.
+func (m Match) Config(e Event) match.Config {
+	return match.Config{Event: e.Config(), MinCosine: m.MinCosine}
 }
 
 // Watch configures embercast watch.
@@ -425,6 +438,7 @@ func Default() Config {
 			FadeAfter:  Duration(event.DefaultFadeAfter),
 			CloseAfter: Duration(event.DefaultCloseAfter),
 		},
+		Match: Match{MinCosine: match.DefaultMinCosine},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -677,6 +691,9 @@ func (c Config) Validate() error {
 
 	if err := c.Event.Config().Validate(); err != nil {
 		bad("event", "%v", err)
+	}
+	if m := c.Match.MinCosine; m <= 0 || m > 1 {
+		bad("match.min_cosine", "%g is not in (0, 1]", m)
 	}
 
 	k := c.Classify

@@ -225,4 +225,12 @@
     "fade_after": "30m0s",  // confirmed, no sighting rising or spiking for this long: fading
     "close_after": "6h0m0s", // fading and quiet for this long: closed
   },
+
+  // Candidates for a new sighting (work match): open events within
+  // open_window that share a word with it, or whose vectors (a cluster's
+  // centroid, a page's text embedding) are at least this similar. Right
+  // pairs measured 0.64-0.68, unrelated ones at most 0.47.
+  "match": {
+    "min_cosine": 0.5,
+  },
 }

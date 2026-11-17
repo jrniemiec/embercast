@@ -1,6 +1,7 @@
 package match
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -29,11 +30,11 @@ func open(t *testing.T, w *Window, s event.Sighting, now time.Time) *event.Event
 }
 
 func TestWindowIndexes(t *testing.T) {
-	w := NewWindow(event.DefaultConfig())
+	w := NewWindow(DefaultConfig())
 	bond := open(t, w, page("Robert Pattinson", t0, true), t0)
 	c := cluster("cc2b5", []string{"Robert Pattinson", "James Bond"}, t0.Add(time.Hour), true)
-	if got := w.Naming(" robert PATTINSON"); len(got) != 1 || got[0] != bond {
-		t.Fatalf("Naming by page title: %v", got)
+	if got := w.Sharing("pattinson"); len(got) != 1 || got[0] != bond {
+		t.Fatalf("Sharing a page title word: %v", got)
 	}
 	if w.Holding(c) != nil {
 		t.Fatal("Holding before Add")
@@ -44,8 +45,8 @@ func TestWindowIndexes(t *testing.T) {
 	if w.Holding(c) != bond || w.Holding(page("Robert Pattinson", t0, true)) != bond {
 		t.Error("Holding after Add")
 	}
-	if got := w.Naming("James Bond"); len(got) != 1 || got[0] != bond {
-		t.Errorf("Naming by cluster entity: %v", got)
+	if got := w.Sharing("bond"); len(got) != 1 || got[0] != bond {
+		t.Errorf("Sharing a cluster entity word: %v", got)
 	}
 	// The same sighting replayed lands in the same event.
 	if e, ch, _ := w.Open(page("Robert Pattinson", t0, false), t0.Add(2*time.Hour)); e != bond || ch != event.ChangeUpdated || w.Len() != 1 {
@@ -54,11 +55,11 @@ func TestWindowIndexes(t *testing.T) {
 }
 
 func TestWindowAdvanceDropsClosed(t *testing.T) {
-	w := NewWindow(event.DefaultConfig())
+	w := NewWindow(DefaultConfig())
 	lone := open(t, w, cluster("a", []string{"United Airlines"}, t0, false), t0)
 	later := open(t, w, cluster("b", []string{"United Airlines"}, t0.Add(2*time.Hour), true), t0.Add(2*time.Hour))
-	if got := w.Naming("united airlines"); len(got) != 2 || got[0] != lone || got[1] != later {
-		t.Fatalf("Naming oldest first: %v", got)
+	if got := w.Sharing("airlines"); len(got) != 2 || got[0] != lone || got[1] != later {
+		t.Fatalf("Sharing oldest first: %v", got)
 	}
 	if ups := w.Advance(t0.Add(11 * time.Hour)); len(ups) != 0 {
 		t.Fatalf("at 11 h: %v", ups)
@@ -70,12 +71,40 @@ func TestWindowAdvanceDropsClosed(t *testing.T) {
 	if w.Len() != 1 || w.Get(lone.ID) != nil || w.Holding(cluster("a", nil, t0, false)) != nil {
 		t.Error("expired event still in the window")
 	}
-	if got := w.Naming("United Airlines"); len(got) != 1 || got[0] != later {
-		t.Errorf("Naming after drop: %v", got)
+	if got := w.Sharing("united"); len(got) != 1 || got[0] != later {
+		t.Errorf("Sharing after drop: %v", got)
 	}
 	// The same cluster seen again opens a new event.
 	again := cluster("a", []string{"United Airlines"}, t0.Add(13*time.Hour), true)
 	if e, ch, _ := w.Open(again, t0.Add(13*time.Hour)); e == lone || ch != event.ChangeOpened {
 		t.Errorf("reopen: %v", ch)
+	}
+}
+
+func TestWords(t *testing.T) {
+	for _, tc := range []struct {
+		s    event.Sighting
+		want string
+	}{
+		{cluster("a", []string{"Senator Chris Van Hollen's", "The Game Awards"}, t0, true), "[senator chris van hollen game awards]"},
+		{cluster("a", []string{"Nvidia Corporation", "U.S.", "GTA 6"}, t0, true), "[nvidia gta]"},
+		{page("Mercury (planet)", t0, true), "[mercury]"},
+		{page("Tony Hawk's Pro Skater", t0, true), "[tony hawk pro skater]"},
+		{cluster("a", nil, t0, true), "[]"},
+	} {
+		if got := fmt.Sprint(Words(tc.s)); got != tc.want {
+			t.Errorf("%v: %s, want %s", tc.s.Entities, got, tc.want)
+		}
+	}
+}
+
+func TestConfigValidate(t *testing.T) {
+	if err := DefaultConfig().Validate(); err != nil {
+		t.Error(err)
+	}
+	c := DefaultConfig()
+	c.MinCosine = 0
+	if c.Validate() == nil {
+		t.Error("min_cosine 0 accepted")
 	}
 }

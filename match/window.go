@@ -4,24 +4,51 @@
 package match
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jrniemiec/embercast/event"
 )
 
+// DefaultMinCosine is the cosine similarity at which an open event becomes a
+// candidate without a shared word. Measured 2026-11-17: spike text against
+// the right cluster's centroid 0.64-0.68, against unrelated ones at most
+// 0.47 (local/embercast-fuzzy-match.md).
+const DefaultMinCosine = 0.5
+
+// Config sets the event timeouts and the candidate rule.
+type Config struct {
+	Event     event.Config
+	MinCosine float64 // a sighting and an event this similar are candidates
+}
+
+// DefaultConfig returns the defaults.
+func DefaultConfig() Config {
+	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine}
+}
+
+// Validate reports the first setting that would make matching misbehave.
+func (c Config) Validate() error {
+	if c.MinCosine <= 0 || c.MinCosine > 1 {
+		return errors.New("min_cosine must be in (0, 1]")
+	}
+	return c.Event.Validate()
+}
+
 // Window holds the open events, those not yet closed, with two indexes: a
 // sighting's source and ref to the event holding it, so a cluster or page
-// published again updates its event, and an entity to the events naming
-// it, for candidates. A closed event is dropped at the next Advance; a later
+// published again updates its event, and a word to the events using it,
+// for candidates. A closed event is dropped at the next Advance; a later
 // sighting of the same cluster or page then opens a new event. No clock of
 // its own: every time is passed in.
 type Window struct {
-	cfg      event.Config
-	events   map[string]*event.Event        // by ID
-	byRef    map[string]string              // refKey → event ID
-	byEntity map[string]map[string]struct{} // entityKey → event IDs
+	cfg    Config
+	events map[string]*event.Event        // by ID
+	byRef  map[string]string              // refKey → event ID
+	byWord map[string]map[string]struct{} // word → event IDs
 }
 
 // Update is one change Advance made to an event, to publish.
@@ -30,13 +57,13 @@ type Update struct {
 	Change event.Change
 }
 
-// NewWindow returns an empty Window applying cfg's timeouts.
-func NewWindow(cfg event.Config) *Window {
+// NewWindow returns an empty Window.
+func NewWindow(cfg Config) *Window {
 	return &Window{
-		cfg:      cfg,
-		events:   make(map[string]*event.Event),
-		byRef:    make(map[string]string),
-		byEntity: make(map[string]map[string]struct{}),
+		cfg:    cfg,
+		events: make(map[string]*event.Event),
+		byRef:  make(map[string]string),
+		byWord: make(map[string]map[string]struct{}),
 	}
 }
 
@@ -52,11 +79,10 @@ func (w *Window) Holding(s event.Sighting) *event.Event {
 	return w.events[w.byRef[refKey(s.Source, s.Ref)]]
 }
 
-// Naming returns the open events whose entities or page titles (without
-// their bracketed part) include name, compared case-insensitively, oldest
+// Sharing returns the open events whose names use word (see Words), oldest
 // first.
-func (w *Window) Naming(name string) []*event.Event {
-	ids := w.byEntity[entityKey(name)]
+func (w *Window) Sharing(word string) []*event.Event {
+	ids := w.byWord[word]
 	out := make([]*event.Event, 0, len(ids))
 	for id := range ids {
 		out = append(out, w.events[id])
@@ -102,7 +128,7 @@ func (w *Window) Add(e *event.Event, s event.Sighting, now time.Time) (event.Cha
 func (w *Window) Advance(now time.Time) []Update {
 	var ups []Update
 	for _, e := range w.Events() {
-		ch := e.Advance(now, w.cfg)
+		ch := e.Advance(now, w.cfg.Event)
 		if ch == event.ChangeNone {
 			continue
 		}
@@ -119,11 +145,11 @@ func (w *Window) index(e *event.Event) {
 	for _, s := range e.Sightings {
 		w.byRef[refKey(s.Source, s.Ref)] = e.ID
 	}
-	for _, k := range entityKeys(e) {
-		ids := w.byEntity[k]
+	for _, word := range eventWords(e) {
+		ids := w.byWord[word]
 		if ids == nil {
 			ids = make(map[string]struct{})
-			w.byEntity[k] = ids
+			w.byWord[word] = ids
 		}
 		ids[e.ID] = struct{}{}
 	}
@@ -135,46 +161,63 @@ func (w *Window) unindex(e *event.Event) {
 			delete(w.byRef, k)
 		}
 	}
-	for _, k := range entityKeys(e) {
-		if ids := w.byEntity[k]; ids != nil {
+	for _, word := range eventWords(e) {
+		if ids := w.byWord[word]; ids != nil {
 			delete(ids, e.ID)
 			if len(ids) == 0 {
-				delete(w.byEntity, k)
+				delete(w.byWord, word)
 			}
 		}
 	}
 }
 
-// entityKeys returns the keys of every name of e's sightings, not only the
-// first 12 that Event.Entities keeps.
-func entityKeys(e *event.Event) []string {
-	var keys []string
+// eventWords returns the words of every sighting of e, not only of the
+// first 12 entities that Event.Entities keeps.
+func eventWords(e *event.Event) []string {
+	var out []string
 	for _, s := range e.Sightings {
-		for _, name := range names(s) {
-			if k := entityKey(name); !slices.Contains(keys, k) {
-				keys = append(keys, k)
+		for _, word := range Words(s) {
+			if !slices.Contains(out, word) {
+				out = append(out, word)
 			}
-		}
-	}
-	return keys
-}
-
-// names returns what s is about, as s spells it, without repeats: a
-// cluster's entities, or a Wikipedia page's title without its bracketed
-// part, since a page is named by its title the way a cluster names its
-// entities.
-func names(s event.Sighting) []string {
-	all := s.Entities
-	if s.Source == event.SourceWiki {
-		all = append([]string{pageName(s.Ref)}, s.Entities...)
-	}
-	var out, keys []string
-	for _, name := range all {
-		if k := entityKey(name); k != "" && !slices.Contains(keys, k) {
-			out, keys = append(out, name), append(keys, k)
 		}
 	}
 	return out
+}
+
+// stopwords are left out of Words: they join unrelated names.
+var stopwords = map[string]bool{
+	"the": true, "and": true, "for": true, "new": true, "inc": true, "corp": true, "corporation": true,
+}
+
+// Words returns the words of what s is about, without repeats: a
+// cluster's entities, or a Wikipedia page's title without its bracketed
+// part, since a page is named by its title the way a cluster names its
+// entities. Lowercase, punctuation and a trailing "'s" dropped, at least 3
+// letters, no stopwords: "Senator Chris Van Hollen's" gives senator,
+// chris, van, hollen.
+func Words(s event.Sighting) []string {
+	names := s.Entities
+	if s.Source == event.SourceWiki {
+		names = append([]string{pageName(s.Ref)}, s.Entities...)
+	}
+	var out []string
+	for _, name := range names {
+		for _, word := range strings.FieldsFunc(strings.ToLower(name), notWordRune) {
+			word = strings.TrimSuffix(strings.TrimSuffix(word, "'s"), "’s")
+			word = strings.Trim(word, "'’")
+			if len([]rune(word)) >= 3 && !stopwords[word] && !slices.Contains(out, word) {
+				out = append(out, word)
+			}
+		}
+	}
+	return out
+}
+
+// notWordRune splits names into words; apostrophes stay, so "'s" can be
+// dropped from the word it belongs to.
+func notWordRune(r rune) bool {
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '\'' && r != '’'
 }
 
 // pageName drops a page title's trailing bracketed part: "Mercury
@@ -187,8 +230,6 @@ func pageName(title string) string {
 }
 
 func refKey(source, ref string) string { return source + "\x00" + ref }
-
-func entityKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 func sortEvents(es []*event.Event) {
 	slices.SortFunc(es, func(a, b *event.Event) int {
