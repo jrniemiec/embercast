@@ -13,6 +13,7 @@ import (
 const (
 	TablePosts = "bsky_posts" // Post, from bsky.posts: every post, not only clustered ones
 	TableEdits = "wiki_edits" // Edit, from wiki.edits: every English Wikipedia edit read
+	TableCalls = "llm_calls"  // Call, from llm.calls: every LLM call, kept forever
 )
 
 // Path is where the file holding one Kafka partition's messages from offset

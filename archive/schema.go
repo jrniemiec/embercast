@@ -97,3 +97,42 @@ func EditFrom(e bus.Edit, publishedAt time.Time) Edit {
 		V:           int32(e.V),
 	}
 }
+
+// Call is one row of the llm_calls table: every LLM call, with its exact
+// input and raw output, for replaying against another model. Microsecond
+// timestamps, as in Post; the call time is called_at.
+type Call struct {
+	CalledAt    time.Time `parquet:"called_at,timestamp(microsecond)"`
+	PublishedAt time.Time `parquet:"published_at,timestamp(microsecond)"`
+	Job         string    `parquet:"job,dict,zstd"`
+	Prompt      string    `parquet:"prompt,dict,zstd"`
+	Model       string    `parquet:"model,dict,zstd"`
+	Subject     string    `parquet:"subject,zstd"`
+	Input       string    `parquet:"input,zstd"`
+	Output      string    `parquet:"output,zstd"`
+	TokensIn    int32     `parquet:"tokens_in"`
+	TokensOut   int32     `parquet:"tokens_out"`
+	TookMS      int64     `parquet:"took_ms"`
+	Err         string    `parquet:"err,zstd"`
+	V           int32     `parquet:"v"`
+}
+
+// CallFrom makes the row for c, published to Kafka at publishedAt, with
+// PostFrom's rules for times.
+func CallFrom(c bus.LLMCall, publishedAt time.Time) Call {
+	return Call{
+		CalledAt:    c.At.Truncate(time.Microsecond),
+		PublishedAt: publishedAt.Truncate(time.Microsecond),
+		Job:         c.Job,
+		Prompt:      c.Prompt,
+		Model:       c.Model,
+		Subject:     c.Subject,
+		Input:       c.Input,
+		Output:      c.Output,
+		TokensIn:    int32(c.TokensIn),
+		TokensOut:   int32(c.TokensOut),
+		TookMS:      c.TookMS,
+		Err:         c.Err,
+		V:           int32(c.V),
+	}
+}

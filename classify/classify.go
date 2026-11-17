@@ -33,6 +33,7 @@ type Classifier struct {
 // Call is one LLM call: what record.go will archive, so the same inputs can
 // be replayed against another model.
 type Call struct {
+	At     time.Time
 	Job    string // "title"
 	Prompt string // prompt version: "title-v1"
 	Model  string // "openai:gpt-4o-mini"
@@ -52,6 +53,7 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 		call := Call{Job: job, Prompt: prompt, Model: c.LLM.Name(), Input: input}
 		cctx, cancel := context.WithTimeout(ctx, c.Timeout)
 		began := time.Now()
+		call.At = began
 		call.Output, call.Usage, err = c.LLM.Chat(cctx, system, []llm.Message{{Role: llm.RoleUser, Content: input}})
 		call.Took = time.Since(began)
 		cancel()

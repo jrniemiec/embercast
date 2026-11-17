@@ -29,12 +29,13 @@ Archives one Kafka topic as Parquet until Ctrl-C or SIGTERM:
   topic              table        consumer group (-group)
   %-18s %-12s %s   (the default)
   %-18s %-12s %s
+  %-18s %-12s %s
 Files go to <-dir>/<table>/dt=YYYY-MM-DD/p<partition>-o<first offset>.parquet.
 dt is the UTC day the messages were published to Kafka; query by event time
 (created_at for posts, edited_at for edits). A new group starts at the
 oldest message still in the topic. Each topic is its own process, with its
 own log: local/logs/work-archive.jsonl for posts, work-archive-wiki.edits.jsonl
-for edits.
+for edits, work-archive-llm.calls.jsonl for LLM calls.
 
 Each Kafka partition has one open file, finished when it holds -roll of the
 stream, when the publish day changes, or after -roll on a quiet partition.
@@ -53,6 +54,7 @@ const archiveExamples = `
 examples:
   embercast work archive
   embercast work archive wiki.edits
+  embercast work archive llm.calls
   embercast work archive -dir /tmp/arch -group embercast.archive.test
   duckdb -c "SELECT count(*) FROM 'local/data/archive/bsky_posts/*/*.parquet'"
   jq -c 'select(.msg == "archive file written")' local/logs/work-archive.jsonl
@@ -103,7 +105,8 @@ func workArchive(args []string, cfg config.Config) error {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		topic, args = args[0], args[1:]
 	}
-	defaultGroup := map[string]string{bus.TopicPosts: bus.GroupArchive, bus.TopicEdits: bus.GroupArchiveEdits}[topic]
+	defaultGroup := map[string]string{bus.TopicPosts: bus.GroupArchive, bus.TopicEdits: bus.GroupArchiveEdits,
+		bus.TopicLLMCalls: bus.GroupArchiveCalls}[topic]
 
 	fs := flag.NewFlagSet("work archive", flag.ContinueOnError)
 	dir := fs.String("dir", cfg.Paths.ArchiveDir, "archive root (paths.archive_dir)")
@@ -112,7 +115,8 @@ func workArchive(args []string, cfg config.Config) error {
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, archiveUsage,
 			bus.TopicPosts, archive.TablePosts, bus.GroupArchive,
-			bus.TopicEdits, archive.TableEdits, bus.GroupArchiveEdits)
+			bus.TopicEdits, archive.TableEdits, bus.GroupArchiveEdits,
+			bus.TopicLLMCalls, archive.TableCalls, bus.GroupArchiveCalls)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, archiveExamples)
 	}
@@ -132,8 +136,12 @@ func workArchive(args []string, cfg config.Config) error {
 		return runArchive(cfg, topic, *group, func(commit func(bus.Record) error) (*archive.Writer[archive.Edit], error) {
 			return archive.NewEditWriter(*dir, *roll, commit)
 		})
+	case bus.TopicLLMCalls:
+		return runArchive(cfg, topic, *group, func(commit func(bus.Record) error) (*archive.Writer[archive.Call], error) {
+			return archive.NewCallWriter(*dir, *roll, commit)
+		})
 	default:
-		return fmt.Errorf("work archive: no table for topic %q (%s|%s)", topic, bus.TopicPosts, bus.TopicEdits)
+		return fmt.Errorf("work archive: no table for topic %q (%s|%s|%s)", topic, bus.TopicPosts, bus.TopicEdits, bus.TopicLLMCalls)
 	}
 }
 

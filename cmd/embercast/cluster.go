@@ -60,6 +60,8 @@ live_event, broadcast, discussion, meme, game, promo, spam, bot, other), keyword
 entities. The call runs beside clustering, so a cluster is first published
 untitled; when its label arrives, its last message is published again with
 the label, and "cluster titled" is logged with the reason for the kind.
+With -sink=kafka every call, input and raw reply included, also goes to
+%s, for work archive to keep (replays against other models).
 
 flags (defaults from the config):
 `
@@ -83,7 +85,8 @@ func workCluster(args []string, cfg config.Config) error {
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage, bus.TopicVectors, bus.TopicClusters,
-			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors, cc.Samples)
+			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors, cc.Samples,
+			bus.TopicLLMCalls)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, clusterExamples)
 	}
@@ -107,7 +110,7 @@ func workCluster(args []string, cfg config.Config) error {
 		}
 	}
 
-	var sink source.Sink
+	var sink, calls source.Sink // calls: nil unless kafka and titling
 	switch *sinkName {
 	case "kafka":
 		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicClusters, cfg.Kafka.FlushTimeout.D())
@@ -115,6 +118,15 @@ func workCluster(args []string, cfg config.Config) error {
 			return err
 		}
 		sink = p
+		if cl != nil {
+			cp, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicLLMCalls, cfg.Kafka.FlushTimeout.D())
+			if err != nil {
+				p.Close()
+				return err
+			}
+			calls = cp
+			defer cp.Close()
+		}
 	case "stdout":
 		sink = source.NewStdoutSink()
 	default:
@@ -137,7 +149,7 @@ func workCluster(args []string, cfg config.Config) error {
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 
 	r := &clusterRun{
-		tr: cluster.NewTracker(cc, bc), sink: sink, log: log,
+		tr: cluster.NewTracker(cc, bc), sink: sink, calls: calls, log: log,
 		bucket: bc.Bucket, rising: map[string]time.Time{},
 		last: map[string]bus.Cluster{}, pending: map[string]bool{}, tries: map[string]int{},
 	}
@@ -208,6 +220,7 @@ func workCluster(args []string, cfg config.Config) error {
 type clusterRun struct {
 	tr     *cluster.Tracker
 	sink   source.Sink
+	calls  source.Sink // llm.calls; nil: not recorded
 	log    *elog.Logger
 	bucket time.Duration
 
@@ -364,6 +377,7 @@ func (r *clusterRun) collect() error {
 // stopped rising keeps the label for its next rise.
 func (r *clusterRun) titled(res titleRes) error {
 	delete(r.pending, res.id)
+	r.record(res)
 	var took time.Duration
 	in, out := 0, 0
 	for _, c := range res.calls {
@@ -414,6 +428,23 @@ func (r *clusterRun) logRising(c *cluster.Cluster) {
 	}
 	r.log.Info(elog.MsgClusterRising, elog.Cluster, c.ID, elog.Posts, c.Posts(), elog.Authors, c.Authors(),
 		elog.Burst, round2(c.Score.Ratio), "z", round2(c.Score.Z), "texts", texts)
+}
+
+// record publishes res's calls to llm.calls. A failure is logged, not
+// returned: losing a record must not stop clustering.
+func (r *clusterRun) record(res titleRes) {
+	if r.calls == nil || len(res.calls) == 0 {
+		return
+	}
+	for _, c := range res.calls {
+		if err := r.calls.Write(c.Message(res.id)); err != nil {
+			r.log.Warn(elog.MsgPublishErr, elog.Topic, bus.TopicLLMCalls, elog.Cluster, res.id, elog.Err, err.Error())
+			return
+		}
+	}
+	if err := r.calls.Flush(); err != nil {
+		r.log.Warn(elog.MsgPublishErr, elog.Topic, bus.TopicLLMCalls, elog.Cluster, res.id, elog.Err, err.Error())
+	}
 }
 
 func (r *clusterRun) logStats() {

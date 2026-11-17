@@ -136,3 +136,23 @@ func TestEditRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestCallRoundTrip(t *testing.T) {
+	at := time.Date(2026, 11, 17, 18, 0, 0, 123456789, time.UTC)
+	rows := []Call{CallFrom(bus.LLMCall{
+		V: bus.LLMCallV, At: at, Job: "title", Prompt: "title-v2", Model: "openai:gpt-4o-mini",
+		Subject: "c1a2b3c4d5e6", Input: "Cluster: 12 posts", Output: `{"title": "t"}`,
+		TokensIn: 560, TokensOut: 67, TookMS: 1800, Err: "",
+	}, at.Add(time.Second))}
+	path := filepath.Join(t.TempDir(), "calls.parquet")
+	if err := parquet.WriteFile(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	back, err := parquet.ReadFile[Call](path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back, rows) {
+		t.Errorf("read %+v\nwrote %+v", back, rows)
+	}
+}

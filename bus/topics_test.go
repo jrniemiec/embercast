@@ -6,7 +6,7 @@ import (
 )
 
 func TestSpecsCoverEveryTopic(t *testing.T) {
-	want := []string{TopicPosts, TopicVectors, TopicEdits, TopicGdelt, TopicClusters, TopicSpikes, TopicEvents}
+	want := []string{TopicPosts, TopicVectors, TopicEdits, TopicGdelt, TopicClusters, TopicSpikes, TopicEvents, TopicLLMCalls}
 	if len(Specs) != len(want) {
 		t.Fatalf("Specs has %d entries, want %d", len(Specs), len(want))
 	}
@@ -66,7 +66,8 @@ func TestNames(t *testing.T) {
 	if len(got) != len(Specs) {
 		t.Fatalf("Names() has %d entries, want %d", len(got), len(Specs))
 	}
-	if got[0] != TopicPosts || got[len(got)-1] != TopicEvents {
+	// The pipeline, then llm.calls, which sits beside it.
+	if got[0] != TopicPosts || got[len(got)-2] != TopicEvents || got[len(got)-1] != TopicLLMCalls {
 		t.Errorf("Names() = %v, want pipeline order", got)
 	}
 }

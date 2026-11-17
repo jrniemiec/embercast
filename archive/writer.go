@@ -74,6 +74,18 @@ func NewEditWriter(root string, roll time.Duration, commit func(bus.Record) erro
 	return newWriter(root, TableEdits, bus.TopicEdits, roll, editRow, commit)
 }
 
+// NewCallWriter archives llm.calls into the llm_calls table. See newWriter
+// for the arguments.
+func NewCallWriter(root string, roll time.Duration, commit func(bus.Record) error) (*Writer[Call], error) {
+	return newWriter(root, TableCalls, bus.TopicLLMCalls, roll, callRow, commit)
+}
+
+func callRow(r bus.Record) (Call, error) {
+	var c bus.LLMCall
+	err := json.Unmarshal(r.Value, &c)
+	return CallFrom(c, r.Time), err
+}
+
 func postRow(r bus.Record) (Post, error) {
 	var p bus.Post
 	err := json.Unmarshal(r.Value, &p)

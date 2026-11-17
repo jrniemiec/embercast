@@ -16,6 +16,7 @@ const (
 	TopicClusters = "bsky.clusters" // Cluster, from work cluster
 	TopicSpikes   = "wiki.spikes"   // Spike, from work wikiwatch
 	TopicEvents   = "events"        // event.Event, from work match
+	TopicLLMCalls = "llm.calls"     // LLMCall, from every process that calls an LLM
 )
 
 // Spec describes how a topic is created. The starting values come from
@@ -59,6 +60,8 @@ var Specs = []Spec{
 	{TopicClusters, 1, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster"},
 	{TopicSpikes, 1, 1, 7 * 24 * time.Hour, false, "page title", "work wikiwatch"},
 	{TopicEvents, 1, 1, 30 * 24 * time.Hour, true, "event ID", "work match"},
+	// Kept a week: work archive copies it to llm_calls, which is kept forever.
+	{TopicLLMCalls, 1, 1, 7 * 24 * time.Hour, false, "what the call was about (cluster ID)", "work cluster"},
 }
 
 // SpecFor returns the Spec for a topic name.
@@ -111,6 +114,7 @@ const (
 	GroupMatch        = "embercast.match"
 	GroupArchive      = "embercast.archive"       // bsky.posts
 	GroupArchiveEdits = "embercast.archive.edits" // wiki.edits: its own group, so starting or stopping one archive never rebalances the other
+	GroupArchiveCalls = "embercast.archive.calls" // llm.calls
 	GroupWeb          = "embercast.web"
 )
 

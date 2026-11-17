@@ -32,6 +32,7 @@ const (
 	ClusterV    = 1
 	SpikeV      = 1
 	GdeltEventV = 1
+	LLMCallV    = 1
 )
 
 // Post is one Bluesky post that passed the reader's filter: a post (not a
@@ -208,6 +209,28 @@ type GdeltEvent struct {
 
 // Key returns the partition key: the GDELT event ID.
 func (g GdeltEvent) Key() string { return g.ID }
+
+// LLMCall is one call to an LLM: the exact input and raw output, so the
+// same inputs can be replayed against another model or prompt. Cost is not
+// stored: it is tokens times a price, computed at query time. Topic
+// llm.calls.
+type LLMCall struct {
+	V         int       `json:"v"`
+	At        time.Time `json:"at"`         // when the call was made
+	Job       string    `json:"job"`        // "title"
+	Prompt    string    `json:"prompt"`     // prompt version: "title-v2"
+	Model     string    `json:"model"`      // "openai:gpt-4o-mini"
+	Subject   string    `json:"subject"`    // what the call was about: a cluster ID
+	Input     string    `json:"input"`      // the user message; the system prompt is the prompt version
+	Output    string    `json:"output"`     // the raw reply, before validation
+	TokensIn  int       `json:"tokens_in"`  //
+	TokensOut int       `json:"tokens_out"` //
+	TookMS    int64     `json:"took_ms"`    //
+	Err       string    `json:"err"`        // the call's error, or why the reply failed validation; empty if valid
+}
+
+// Key returns the partition key: the subject.
+func (c LLMCall) Key() string { return c.Subject }
 
 // Message is what every type on a topic has in common: a key for
 // partitioning. Kept small on purpose — bus.Publish takes a Message, so a
