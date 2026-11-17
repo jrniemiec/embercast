@@ -24,11 +24,21 @@ type Cluster struct {
 	Samples []Sample    // the first posts from distinct authors, up to Config.Samples
 	Rising  bool        // bursting, with at least Config.MinAuthors authors; set by Tracker
 	Score   burst.Score // from the last closed bucket; set by Tracker
+	Label   Label       // from classify; empty until titled
 
 	bursting bool      // between burst's Start and End
 	sum      []float32 // sum of the member vectors
 	centroid []float32 // sum, normalized
 	win      Window
+}
+
+// Label is what classify says a cluster is about.
+type Label struct {
+	Title    string
+	Category string
+	Kind     string
+	Keywords []string
+	Entities []string
 }
 
 // Sample is one example post.

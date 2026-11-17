@@ -21,11 +21,13 @@ import (
 	"github.com/jrniemiec/embercast/archive"
 	"github.com/jrniemiec/embercast/burst"
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/classify"
 	"github.com/jrniemiec/embercast/cluster"
 	"github.com/jrniemiec/embercast/embed"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/source"
+	"github.com/jrniemiec/llm"
 )
 
 // DefaultPath is where the config file is looked for when -config is not
@@ -34,15 +36,16 @@ var DefaultPath = filepath.Join("local", "config", "embercast.jsonc")
 
 // Config is everything embercast reads from the config file.
 type Config struct {
-	Paths   Paths   `json:"paths"`
-	Log     Log     `json:"log"`
-	Kafka   Kafka   `json:"kafka"`
-	Bsky    Bsky    `json:"bsky"`
-	Wiki    Wiki    `json:"wiki"`
-	Archive Archive `json:"archive"`
-	Embed   Embed   `json:"embed"`
-	Cluster Cluster `json:"cluster"`
-	Burst   Burst   `json:"burst"`
+	Paths    Paths    `json:"paths"`
+	Log      Log      `json:"log"`
+	Kafka    Kafka    `json:"kafka"`
+	Bsky     Bsky     `json:"bsky"`
+	Wiki     Wiki     `json:"wiki"`
+	Archive  Archive  `json:"archive"`
+	Embed    Embed    `json:"embed"`
+	Cluster  Cluster  `json:"cluster"`
+	Burst    Burst    `json:"burst"`
+	Classify Classify `json:"classify"`
 }
 
 // Paths are the directories every command shares.
@@ -132,8 +135,8 @@ type Embed struct {
 	MaxRetry    Duration `json:"max_retry"`
 }
 
-// Cluster configures work cluster. Every field but Replay maps onto
-// cluster.Config.
+// Cluster configures work cluster. Every field but Replay and Title maps
+// onto cluster.Config.
 type Cluster struct {
 	Threshold    float32  `json:"threshold"`     // cosine similarity a post needs to join a cluster
 	Window       Duration `json:"window"`        // posts and authors are counted over this much post time
@@ -142,6 +145,33 @@ type Cluster struct {
 	Samples      int      `json:"samples"`       // example posts kept per cluster
 	MinAuthors   int      `json:"min_authors"`   // distinct authors a bursting cluster needs to rise
 	Replay       Duration `json:"replay"`        // bsky.vectors read again at every start, to rebuild clusters and baselines
+	Title        bool     `json:"title"`         // label rising clusters with classify
+}
+
+// Classify configures the LLM calls. The API key is not here: it comes from
+// the provider's environment variable (KeyEnv), so the file can be shared.
+type Classify struct {
+	Provider string   `json:"provider"` // openai | anthropic
+	Model    string   `json:"model"`    //
+	Timeout  Duration `json:"timeout"`  // one call
+	Tries    int      `json:"tries"`    // calls per job: a failed call or an invalid reply is asked again
+}
+
+// KeyEnv names the environment variable that holds c.Provider's API key.
+func (c Classify) KeyEnv() string {
+	if c.Provider == "anthropic" {
+		return "ANTHROPIC_API_KEY"
+	}
+	return "OPENAI_API_KEY"
+}
+
+// Classifier returns the classifier c describes, with key.
+func (c Classify) Classifier(key string) (*classify.Classifier, error) {
+	p, err := llm.New(llm.ProviderConfig{Provider: c.Provider, Model: c.Model, APIKey: key, Timeout: c.Timeout.D()})
+	if err != nil {
+		return nil, err
+	}
+	return &classify.Classifier{LLM: p, Timeout: c.Timeout.D(), Tries: c.Tries}, nil
 }
 
 // Burst configures the burst detector work cluster runs per cluster; it
@@ -289,6 +319,7 @@ func Default() Config {
 			Samples:      cluster.DefaultSamples,
 			MinAuthors:   cluster.DefaultMinAuthors,
 			Replay:       Duration(cluster.DefaultReplay),
+			Title:        true,
 		},
 		Burst: Burst{
 			Bucket:     Duration(burst.DefaultBucket),
@@ -300,6 +331,12 @@ func Default() Config {
 			MinCount:   burst.DefaultMinCount,
 			EndRatio:   burst.DefaultEndRatio,
 			EndAfter:   burst.DefaultEndAfter,
+		},
+		Classify: Classify{
+			Provider: classify.DefaultProvider,
+			Model:    classify.DefaultModel,
+			Timeout:  Duration(classify.DefaultTimeout),
+			Tries:    classify.DefaultTries,
 		},
 	}
 }
@@ -501,6 +538,20 @@ func (c Config) Validate() error {
 	}
 	if err := c.Burst.Config().Validate(); err != nil {
 		bad("burst", "%v", err)
+	}
+
+	k := c.Classify
+	if k.Provider != "openai" && k.Provider != "anthropic" {
+		bad("classify.provider", "%q is not openai|anthropic", k.Provider)
+	}
+	if k.Model == "" {
+		bad("classify.model", "empty")
+	}
+	if k.Timeout <= 0 {
+		bad("classify.timeout", "%s is not positive", k.Timeout)
+	}
+	if k.Tries < 1 {
+		bad("classify.tries", "%d is below 1", k.Tries)
 	}
 	return errors.Join(errs...)
 }

@@ -7,8 +7,8 @@ import (
 )
 
 // Snapshot returns u's cluster as it stands, as a message for
-// bsky.clusters. Title, category, keywords and entities stay empty until
-// classify fills them. An end update has Rising false.
+// bsky.clusters. Title, category, kind, keywords and entities are empty
+// until classify has labelled the cluster. An end update has Rising false.
 func Snapshot(u Update) bus.Cluster {
 	c := u.Cluster
 	samples := make([]string, len(c.Samples))
@@ -20,6 +20,11 @@ func Snapshot(u Update) bus.Cluster {
 		V:        bus.ClusterV,
 		At:       c.Last,
 		ID:       c.ID,
+		Title:    c.Label.Title,
+		Category: c.Label.Category,
+		Kind:     c.Label.Kind,
+		Keywords: slices.Clone(c.Label.Keywords),
+		Entities: slices.Clone(c.Label.Entities),
 		Centroid: slices.Clone(c.centroid), // the cluster keeps moving it
 		Posts:    c.Posts(),
 		Authors:  c.Authors(),

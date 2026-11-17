@@ -48,6 +48,7 @@ const (
 	MsgClusterMerged  = "clusters merged"
 	MsgClusterEvicted = "cluster evicted"
 	MsgClusterTitled  = "cluster titled"
+	MsgTitleFailed    = "cluster title failed" // every try failed; carries calls, tries
 
 	// Wikipedia.
 	MsgSpikeDetected = "page spike detected"

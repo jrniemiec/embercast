@@ -138,6 +138,7 @@ type Cluster struct {
 	ID       string    `json:"id"`       //
 	Title    string    `json:"title"`    // from classify; empty until titled
 	Category string    `json:"category"` // politics, tech, …
+	Kind     string    `json:"kind"`     // news, live_event, meme, spam, …: only news and live_event are stories
 	Keywords []string  `json:"keywords"` // for the match pre-filter
 	Entities []string  `json:"entities"` // for the match score
 	Centroid Floats    `json:"centroid"` // mean of the member vectors, normalized; base64 like Vector

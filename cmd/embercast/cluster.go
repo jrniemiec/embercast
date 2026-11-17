@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/classify"
 	"github.com/jrniemiec/embercast/cluster"
 	"github.com/jrniemiec/embercast/internal/config"
 	"github.com/jrniemiec/embercast/internal/elog"
@@ -51,6 +53,14 @@ samples, their text in texts. Logs "cluster rising" with the same texts, and
 "cluster ended"; the "stats" line every minute carries posts, live
 clusters, rising clusters and the time to add a post.
 
+Once live, each rising cluster is labelled by an LLM (-title, cluster.title;
+the model is classify.provider and classify.model, the key comes from
+OPENAI_API_KEY or ANTHROPIC_API_KEY): title, category, kind (news,
+live_event, broadcast, discussion, meme, game, promo, spam, bot, other), keywords and
+entities. The call runs beside clustering, so a cluster is first published
+untitled; when its label arrives, its last message is published again with
+the label, and "cluster titled" is logged with the reason for the kind.
+
 flags (defaults from the config):
 `
 
@@ -60,6 +70,7 @@ examples:
   embercast work cluster -sink=stdout -replay 1h | jq -c '{id, posts, authors, burst, rising}'
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
+  jq -c 'select(.msg == "cluster titled") | {cluster, kind, title, reason}' local/logs/work-cluster.jsonl
 `
 
 // workCluster runs work cluster.
@@ -69,6 +80,7 @@ func workCluster(args []string, cfg config.Config) error {
 	sinkName := fs.String("sink", "kafka", "where rising clusters go: kafka (the "+bus.TopicClusters+" topic) or stdout")
 	group := fs.String("group", bus.GroupCluster, "consumer group; it never commits, so the name only labels the reader")
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of "+bus.TopicVectors+" to read again at start (cluster.replay)")
+	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage, bus.TopicVectors, bus.TopicClusters,
 			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors, cc.Samples)
@@ -80,6 +92,19 @@ func workCluster(args []string, cfg config.Config) error {
 	}
 	if *replay < 0 {
 		return fmt.Errorf("work cluster: -replay %s is negative", *replay)
+	}
+
+	var cl *classify.Classifier
+	if *title {
+		env := cfg.Classify.KeyEnv()
+		key := os.Getenv(env)
+		if key == "" {
+			return fmt.Errorf("work cluster: %s is not set (or run with -title=false)", env)
+		}
+		var err error
+		if cl, err = cfg.Classify.Classifier(key); err != nil {
+			return fmt.Errorf("work cluster: %w", err)
+		}
 	}
 
 	var sink source.Sink
@@ -114,6 +139,12 @@ func workCluster(args []string, cfg config.Config) error {
 	r := &clusterRun{
 		tr: cluster.NewTracker(cc, bc), sink: sink, log: log,
 		bucket: bc.Bucket, rising: map[string]time.Time{},
+		last: map[string]bus.Cluster{}, pending: map[string]bool{}, tries: map[string]int{},
+	}
+	if cl != nil {
+		tctx, cancel := context.WithCancel(ctx)
+		r.titler = startTitler(tctx, cl)
+		defer func() { cancel(); r.titler.stop() }() // abort a call in flight, then wait for it
 	}
 	if *replay == 0 {
 		r.live = true
@@ -150,6 +181,9 @@ func workCluster(args []string, cfg config.Config) error {
 		if err != nil {
 			return err
 		}
+		if err := r.collect(); err != nil {
+			return err
+		}
 		if !r.live && !r.clock.IsZero() && time.Since(r.clock) < caughtUp {
 			r.live = true
 			log.Info(elog.MsgCaughtUp, elog.Posts, posts, "clusters", r.tr.Set().Len(), "rising", len(r.rising),
@@ -177,18 +211,24 @@ type clusterRun struct {
 	log    *elog.Logger
 	bucket time.Duration
 
-	clock  time.Time            // newest post time seen, capped at its Kafka record time
-	next   time.Time            // end of the next bucket to close
-	live   bool                 // caught up: publish and log rising clusters
-	rising map[string]time.Time // rising cluster ID -> when it started rising
+	clock  time.Time              // newest post time seen, capped at its Kafka record time
+	next   time.Time              // end of the next bucket to close
+	live   bool                   // caught up: publish and log rising clusters
+	rising map[string]time.Time   // rising cluster ID -> when it started rising
+	last   map[string]bus.Cluster // rising cluster ID -> its last message, published again with its label
+
+	titler  *titler         // nil: -title=false
+	pending map[string]bool // title asked for, reply not in yet
+	tries   map[string]int  // title requests made per cluster
 
 	st    clusterStats
 	since time.Time // start of the stats period
 }
 
 type clusterStats struct {
-	posts, created, evicted, published, bad int
-	add                                     time.Duration
+	posts, created, evicted, published, bad  int
+	titled, titleFailed, tokensIn, tokensOut int
+	add                                      time.Duration
 }
 
 // add puts v into its cluster. at is its Kafka record time: a post dated
@@ -239,6 +279,9 @@ func (r *clusterRun) tick(end time.Time) error {
 	r.st.evicted += len(evicted)
 	for _, c := range evicted {
 		delete(r.rising, c.ID)
+		delete(r.last, c.ID)
+		delete(r.pending, c.ID)
+		delete(r.tries, c.ID)
 	}
 	for _, u := range ups {
 		c := u.Cluster
@@ -259,10 +302,108 @@ func (r *clusterRun) tick(end time.Time) error {
 	if !r.live || len(ups) == 0 {
 		return nil
 	}
-	if err := cluster.Publish(r.sink, ups); err != nil {
+	for _, u := range ups {
+		m := cluster.Snapshot(u)
+		if err := r.sink.Write(m); err != nil {
+			return err
+		}
+		r.st.published++
+		if m.Rising {
+			r.last[m.ID] = m
+		} else {
+			delete(r.last, m.ID)
+		}
+	}
+	if err := r.sink.Flush(); err != nil {
 		return err
 	}
-	r.st.published += len(ups)
+	for _, u := range ups {
+		if u.Cluster.Rising {
+			r.askTitle(u.Cluster)
+		}
+	}
+	return nil
+}
+
+// askTitle queues a title request for c unless it has a label, one is in
+// flight, or it has used its tries. A full queue is retried at the next
+// bucket.
+func (r *clusterRun) askTitle(c *cluster.Cluster) {
+	if r.titler == nil || c.Label.Title != "" || r.pending[c.ID] || r.tries[c.ID] >= maxTitleTries {
+		return
+	}
+	texts := make([]string, len(c.Samples))
+	for i, s := range c.Samples {
+		texts[i] = s.Text
+	}
+	if r.titler.ask(titleReq{id: c.ID, in: classify.TitleInput{Posts: c.Posts(), Authors: c.Authors(), Texts: texts}}) {
+		r.pending[c.ID] = true
+		r.tries[c.ID]++
+	}
+}
+
+// collect takes the titles that have arrived, without waiting.
+func (r *clusterRun) collect() error {
+	if r.titler == nil {
+		return nil
+	}
+	for {
+		select {
+		case res := <-r.titler.results:
+			if err := r.titled(res); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
+	}
+}
+
+// titled stores a label on its cluster and publishes the cluster's last
+// message again with it. A cluster evicted meanwhile is skipped; one that
+// stopped rising keeps the label for its next rise.
+func (r *clusterRun) titled(res titleRes) error {
+	delete(r.pending, res.id)
+	var took time.Duration
+	in, out := 0, 0
+	for _, c := range res.calls {
+		took += c.Took
+		in += c.Usage.InputTokens
+		out += c.Usage.OutputTokens
+	}
+	r.st.tokensIn += in
+	r.st.tokensOut += out
+	if res.err != nil {
+		r.st.titleFailed++
+		r.log.Warn(elog.MsgTitleFailed, elog.Cluster, res.id, "calls", len(res.calls), "tries", r.tries[res.id], elog.Err, res.err.Error())
+		return nil
+	}
+	c := r.tr.Set().Get(res.id)
+	if c == nil {
+		return nil
+	}
+	l := res.reply
+	c.Label = cluster.Label{Title: l.Title, Category: l.Category, Kind: l.Kind, Keywords: l.Keywords, Entities: l.Entities}
+	r.st.titled++
+	model := ""
+	if len(res.calls) > 0 {
+		model = res.calls[0].Model
+	}
+	r.log.Info(elog.MsgClusterTitled, elog.Cluster, c.ID, "kind", l.Kind, elog.Title, l.Title, elog.Category, l.Category,
+		"keywords", l.Keywords, "entities", l.Entities, elog.Reason, l.Reason, elog.Posts, c.Posts(),
+		elog.Model, model, "prompt", classify.TitlePrompt, "calls", len(res.calls), "tokens_in", in, "tokens_out", out,
+		elog.Took, took.Round(time.Millisecond).String())
+	m, ok := r.last[c.ID]
+	if !ok {
+		return nil
+	}
+	m.Title, m.Category, m.Kind = l.Title, l.Category, l.Kind
+	m.Keywords, m.Entities = slices.Clone(l.Keywords), slices.Clone(l.Entities)
+	r.last[c.ID] = m
+	if err := r.sink.Write(m); err != nil {
+		return err
+	}
+	r.st.published++
 	return r.sink.Flush()
 }
 
@@ -286,7 +427,8 @@ func (r *clusterRun) logStats() {
 	}
 	r.log.Info(elog.MsgStats, elog.Posts, r.st.posts, "created", r.st.created, "evicted", r.st.evicted,
 		"clusters", r.tr.Set().Len(), "rising", len(r.rising), "published", r.st.published,
-		"bad", r.st.bad, "add_ms", round2(float64(avg.Microseconds())/1000), "lag", lag, "live", r.live,
+		"bad", r.st.bad, "titled", r.st.titled, "title_failed", r.st.titleFailed,
+		"tokens_in", r.st.tokensIn, "tokens_out", r.st.tokensOut, "add_ms", round2(float64(avg.Microseconds())/1000), "lag", lag, "live", r.live,
 		elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = clusterStats{}, time.Now()
 }

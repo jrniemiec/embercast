@@ -6,7 +6,7 @@
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
 // -run-dir, and each command's own (read bsky -lang, -dir; read wiki -dir;
 // work archive -dir, -roll; work embed -group, -from, -sink; work cluster
-// -group, -replay, -sink; topics -brokers).
+// -group, -replay, -sink, -title; topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
 // Paths are relative to the working directory. Durations are Go duration
@@ -129,6 +129,7 @@
     // Read again at every start, publishing nothing, to rebuild clusters and
     // burst baselines; bsky.vectors keeps 24h.
     "replay": "6h0m0s",
+    "title": true, // label rising clusters with classify (below)
   },
 
   // The burst detector work cluster runs per cluster.
@@ -146,5 +147,16 @@
     // buckets in a row.
     "end_ratio": 1.5,
     "end_after": 3,
+  },
+
+  // The LLM calls: work cluster labels each rising cluster with a title,
+  // category, kind (news, live_event, discussion, meme, spam, ...), keywords and
+  // entities. The API key comes from OPENAI_API_KEY or ANTHROPIC_API_KEY,
+  // by provider, never from this file.
+  "classify": {
+    "provider": "openai", // openai | anthropic
+    "model": "gpt-4o-mini",
+    "timeout": "30s",     // one call
+    "tries": 2,           // calls per cluster: a failed call or an invalid reply is asked again
   },
 }
