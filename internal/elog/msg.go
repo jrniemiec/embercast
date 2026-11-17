@@ -57,7 +57,7 @@ const (
 
 	// Matching and events. "ember" is product vocabulary only (SPEC section 0),
 	// so these say what the state machine says.
-	MsgEventRising    = "event rising"
+	MsgEventOpened    = "event opened" // unconfirmed: one family has seen it
 	MsgEventConfirmed = "event confirmed"
 	MsgEventFading    = "event fading"
 	MsgEventClosed    = "event closed"
@@ -112,7 +112,7 @@ const (
 	Page     = "page"     // Wikipedia page title
 	Event    = "event"    // event ID
 	Sighting = "sighting" // sighting ID
-	State    = "state"    // rising | confirmed | fading | closed
+	State    = "state"    // unconfirmed | confirmed | fading | closed
 	Family   = "family"   // social | encyclopedia | news | official
 	Category = "category"
 	Title    = "title"

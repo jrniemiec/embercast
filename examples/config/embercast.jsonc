@@ -215,4 +215,14 @@
     "reconnect_burst": 10,     // this many "source reconnecting" within repeat_after
     "notify": true,            // false only prints
   },
+
+  // The event state machine (work match). An event opens unconfirmed when one
+  // source family sees a story and is confirmed when a second family does.
+  "event": {
+    // Unconfirmed events expire this long after first seen: Wikipedia was
+    // hours ahead of Bluesky on one story and ~15 h behind on another.
+    "open_window": "12h0m0s",
+    "fade_after": "30m0s",  // confirmed, no sighting rising or spiking for this long: fading
+    "close_after": "6h0m0s", // fading and quiet for this long: closed
+  },
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/jrniemiec/embercast/classify"
 	"github.com/jrniemiec/embercast/cluster"
 	"github.com/jrniemiec/embercast/embed"
+	"github.com/jrniemiec/embercast/event"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/internal/watch"
@@ -50,6 +51,19 @@ type Config struct {
 	Classify  Classify  `json:"classify"`
 	Wikiwatch Wikiwatch `json:"wikiwatch"`
 	Watch     Watch     `json:"watch"`
+	Event     Event     `json:"event"`
+}
+
+// Event configures the event state machine; it maps onto event.Config.
+type Event struct {
+	OpenWindow Duration `json:"open_window"` // an unconfirmed event expires this long after first seen
+	FadeAfter  Duration `json:"fade_after"`  // a confirmed event with no active sighting for this long fades
+	CloseAfter Duration `json:"close_after"` // a fading event quiet for this long closes
+}
+
+// Config returns the event settings e describes.
+func (e Event) Config() event.Config {
+	return event.Config{OpenWindow: e.OpenWindow.D(), FadeAfter: e.FadeAfter.D(), CloseAfter: e.CloseAfter.D()}
 }
 
 // Watch configures embercast watch.
@@ -406,6 +420,11 @@ func Default() Config {
 			FetchTimeout: Duration(wikiwatch.DefaultFetchTimeout),
 			Burst:        burstSection(wikiwatch.DefaultBurst()),
 		},
+		Event: Event{
+			OpenWindow: Duration(event.DefaultOpenWindow),
+			FadeAfter:  Duration(event.DefaultFadeAfter),
+			CloseAfter: Duration(event.DefaultCloseAfter),
+		},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -654,6 +673,10 @@ func (c Config) Validate() error {
 	}
 	if c.Watch.ReconnectBurst < 1 {
 		bad("watch.reconnect_burst", "%d is below 1", c.Watch.ReconnectBurst)
+	}
+
+	if err := c.Event.Config().Validate(); err != nil {
+		bad("event", "%v", err)
 	}
 
 	k := c.Classify
