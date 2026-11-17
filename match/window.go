@@ -52,8 +52,9 @@ func (w *Window) Holding(s event.Sighting) *event.Event {
 	return w.events[w.byRef[refKey(s.Source, s.Ref)]]
 }
 
-// Naming returns the open events whose entities or page titles include
-// name, compared case-insensitively, oldest first.
+// Naming returns the open events whose entities or page titles (without
+// their bracketed part) include name, compared case-insensitively, oldest
+// first.
 func (w *Window) Naming(name string) []*event.Event {
 	ids := w.byEntity[entityKey(name)]
 	out := make([]*event.Event, 0, len(ids))
@@ -144,24 +145,45 @@ func (w *Window) unindex(e *event.Event) {
 	}
 }
 
-// entityKeys returns e's entities and the titles of its Wikipedia pages: a
-// page is named by its title, the way a cluster names its entities.
+// entityKeys returns the keys of every name of e's sightings, not only the
+// first 12 that Event.Entities keeps.
 func entityKeys(e *event.Event) []string {
 	var keys []string
-	add := func(name string) {
-		if k := entityKey(name); k != "" && !slices.Contains(keys, k) {
-			keys = append(keys, k)
-		}
-	}
-	for _, x := range e.Entities {
-		add(x)
-	}
 	for _, s := range e.Sightings {
-		if s.Source == event.SourceWiki {
-			add(s.Ref)
+		for _, name := range names(s) {
+			if k := entityKey(name); !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
 		}
 	}
 	return keys
+}
+
+// names returns what s is about, as s spells it, without repeats: a
+// cluster's entities, or a Wikipedia page's title without its bracketed
+// part, since a page is named by its title the way a cluster names its
+// entities.
+func names(s event.Sighting) []string {
+	all := s.Entities
+	if s.Source == event.SourceWiki {
+		all = append([]string{pageName(s.Ref)}, s.Entities...)
+	}
+	var out, keys []string
+	for _, name := range all {
+		if k := entityKey(name); k != "" && !slices.Contains(keys, k) {
+			out, keys = append(out, name), append(keys, k)
+		}
+	}
+	return out
+}
+
+// pageName drops a page title's trailing bracketed part: "Mercury
+// (planet)" is "Mercury".
+func pageName(title string) string {
+	if i := strings.LastIndex(title, " ("); i > 0 && strings.HasSuffix(title, ")") {
+		return title[:i]
+	}
+	return title
 }
 
 func refKey(source, ref string) string { return source + "\x00" + ref }
