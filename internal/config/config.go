@@ -26,6 +26,7 @@ import (
 	"github.com/jrniemiec/embercast/embed"
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
+	"github.com/jrniemiec/embercast/internal/watch"
 	"github.com/jrniemiec/embercast/source"
 	"github.com/jrniemiec/embercast/wikiwatch"
 	"github.com/jrniemiec/llm"
@@ -48,6 +49,21 @@ type Config struct {
 	Burst     Burst     `json:"burst"`
 	Classify  Classify  `json:"classify"`
 	Wikiwatch Wikiwatch `json:"wikiwatch"`
+	Watch     Watch     `json:"watch"`
+}
+
+// Watch configures embercast watch.
+type Watch struct {
+	Poll           Duration `json:"poll"`            // how often the logs are read
+	SilentAfter    Duration `json:"silent_after"`    // a worker that wrote stats lines and then nothing for this long
+	RepeatAfter    Duration `json:"repeat_after"`    // the same alert is not repeated sooner
+	ReconnectBurst int      `json:"reconnect_burst"` // this many "source reconnecting" within repeat_after
+	Notify         bool     `json:"notify"`          // macOS notifications; false only prints
+}
+
+// Config returns the watch settings w describes.
+func (w Watch) Config() watch.Config {
+	return watch.Config{SilentAfter: w.SilentAfter.D(), RepeatAfter: w.RepeatAfter.D(), ReconnectBurst: w.ReconnectBurst}
 }
 
 // Paths are the directories every command shares.
@@ -179,6 +195,10 @@ type Classify struct {
 	Model    string   `json:"model"`    //
 	Timeout  Duration `json:"timeout"`  // one call
 	Tries    int      `json:"tries"`    // calls per job: a failed call or an invalid reply is asked again
+
+	DailyUSD  float64                   `json:"daily_usd"`  // no calls once today's (UTC) spend reaches this; 0: no cap
+	PerMinute int                       `json:"per_minute"` // calls per minute; a call over it waits; 0: no limit
+	Prices    map[string]classify.Price `json:"prices"`     // by model name, dollars per million tokens; the cap needs Model's
 }
 
 // KeyEnv names the environment variable that holds c.Provider's API key.
@@ -195,7 +215,10 @@ func (c Classify) Classifier(key string) (*classify.Classifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &classify.Classifier{LLM: p, Timeout: c.Timeout.D(), Tries: c.Tries}, nil
+	price := c.Prices[c.Model]
+	return &classify.Classifier{LLM: p, Timeout: c.Timeout.D(), Tries: c.Tries, Budget: &classify.Budget{
+		DailyUSD: c.DailyUSD, PerMinute: c.PerMinute, PriceIn: price.In, PriceOut: price.Out,
+	}}, nil
 }
 
 // Burst configures the burst detector work cluster runs per cluster; it
@@ -383,11 +406,22 @@ func Default() Config {
 			FetchTimeout: Duration(wikiwatch.DefaultFetchTimeout),
 			Burst:        burstSection(wikiwatch.DefaultBurst()),
 		},
+		Watch: Watch{
+			Poll:           Duration(watch.DefaultPoll),
+			SilentAfter:    Duration(watch.DefaultSilentAfter),
+			RepeatAfter:    Duration(watch.DefaultRepeatAfter),
+			ReconnectBurst: watch.DefaultReconnectBurst,
+			Notify:         true,
+		},
 		Classify: Classify{
 			Provider: classify.DefaultProvider,
 			Model:    classify.DefaultModel,
 			Timeout:  Duration(classify.DefaultTimeout),
 			Tries:    classify.DefaultTries,
+
+			DailyUSD:  classify.DefaultDailyUSD,
+			PerMinute: classify.DefaultPerMinute,
+			Prices:    classify.DefaultPrices(),
 		},
 	}
 }
@@ -608,6 +642,20 @@ func (c Config) Validate() error {
 		bad("wikiwatch.burst", "%v", err)
 	}
 
+	for _, d := range []struct {
+		key string
+		v   Duration
+	}{
+		{"watch.poll", c.Watch.Poll}, {"watch.silent_after", c.Watch.SilentAfter}, {"watch.repeat_after", c.Watch.RepeatAfter},
+	} {
+		if d.v <= 0 {
+			bad(d.key, "%s is not positive", d.v)
+		}
+	}
+	if c.Watch.ReconnectBurst < 1 {
+		bad("watch.reconnect_burst", "%d is below 1", c.Watch.ReconnectBurst)
+	}
+
 	k := c.Classify
 	if k.Provider != "openai" && k.Provider != "anthropic" {
 		bad("classify.provider", "%q is not openai|anthropic", k.Provider)
@@ -620,6 +668,25 @@ func (c Config) Validate() error {
 	}
 	if k.Tries < 1 {
 		bad("classify.tries", "%d is below 1", k.Tries)
+	}
+	for _, n := range []struct {
+		key string
+		v   float64
+	}{
+		{"classify.daily_usd", k.DailyUSD}, {"classify.per_minute", float64(k.PerMinute)},
+	} {
+		if n.v < 0 {
+			bad(n.key, "%v is negative", n.v)
+		}
+	}
+	for m, p := range k.Prices {
+		if p.In < 0 || p.Out < 0 {
+			bad("classify.prices", "%s has a negative price", m)
+		}
+	}
+	// Without the model's price the spend stays 0 and the cap never holds.
+	if p, ok := k.Prices[k.Model]; k.DailyUSD > 0 && (!ok || p.In+p.Out == 0) {
+		bad("classify.prices", "no price for model %q, so daily_usd cannot be enforced: add it, or set daily_usd to 0", k.Model)
 	}
 	return errors.Join(errs...)
 }

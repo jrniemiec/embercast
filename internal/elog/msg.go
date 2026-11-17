@@ -72,6 +72,7 @@ const (
 	MsgLLMInvalid    = "llm reply failed validation"
 	MsgLLMCached     = "llm reply served from cache"
 	MsgBudgetReached = "llm budget reached"
+	MsgAlertSent     = "alert sent" // embercast watch: carries component_alerted and text
 
 	// Archive and evals.
 	MsgFileWritten   = "archive file written"

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -239,9 +240,10 @@ type clusterRun struct {
 }
 
 type clusterStats struct {
-	posts, created, evicted, published, bad  int
-	titled, titleFailed, tokensIn, tokensOut int
-	add                                      time.Duration
+	posts, created, evicted, published, bad int
+	titled, titleFailed, titleRefused       int
+	tokensIn, tokensOut                     int
+	add                                     time.Duration
 }
 
 // add puts v into its cluster. at is its Kafka record time: a post dated
@@ -345,6 +347,9 @@ func (r *clusterRun) askTitle(c *cluster.Cluster) {
 	if r.titler == nil || c.Label.Title != "" || r.pending[c.ID] || r.tries[c.ID] >= maxTitleTries {
 		return
 	}
+	if r.titler.cl.Budget.Exhausted() {
+		return // asked again at a bucket after midnight UTC, while it still rises
+	}
 	texts := make([]string, len(c.Samples))
 	for i, s := range c.Samples {
 		texts[i] = s.Text
@@ -387,6 +392,11 @@ func (r *clusterRun) titled(res titleRes) error {
 	}
 	r.st.tokensIn += in
 	r.st.tokensOut += out
+	if errors.Is(res.err, classify.ErrBudget) {
+		r.tries[res.id]-- // refused, not tried: it is asked again once the budget resets
+		r.st.titleRefused++
+		return nil
+	}
 	if res.err != nil {
 		r.st.titleFailed++
 		r.log.Warn(elog.MsgTitleFailed, elog.Cluster, res.id, "calls", len(res.calls), "tries", r.tries[res.id], elog.Err, res.err.Error())
@@ -458,10 +468,18 @@ func (r *clusterRun) logStats() {
 	}
 	r.log.Info(elog.MsgStats, elog.Posts, r.st.posts, "created", r.st.created, "evicted", r.st.evicted,
 		"clusters", r.tr.Set().Len(), "rising", len(r.rising), "published", r.st.published,
-		"bad", r.st.bad, "titled", r.st.titled, "title_failed", r.st.titleFailed,
-		"tokens_in", r.st.tokensIn, "tokens_out", r.st.tokensOut, "add_ms", round2(float64(avg.Microseconds())/1000), "lag", lag, "live", r.live,
+		"bad", r.st.bad, "titled", r.st.titled, "title_failed", r.st.titleFailed, "title_refused", r.st.titleRefused,
+		"tokens_in", r.st.tokensIn, "tokens_out", r.st.tokensOut, "spent_usd", r.spent(), "add_ms", round2(float64(avg.Microseconds())/1000), "lag", lag, "live", r.live,
 		elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = clusterStats{}, time.Now()
+}
+
+// spent returns today's LLM spend, rounded to a hundredth of a cent.
+func (r *clusterRun) spent() float64 {
+	if r.titler == nil {
+		return 0
+	}
+	return float64(int64(r.titler.cl.Budget.Spent()*1e4+0.5)) / 1e4
 }
 
 func oneLine(s string) string {

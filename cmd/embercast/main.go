@@ -60,6 +60,9 @@ commands:
                 is in memory; every start replays the last 6 h of edits.
                 One copy runs at a time.
                 embercast work wikiwatch -h for its flags.
+  watch         Follow every log and show a macOS notification on errors,
+                lost stream data, the LLM budget, reconnect storms and
+                workers gone silent. embercast watch -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -352,7 +355,7 @@ func componentName(args []string) string {
 // "work archive", so locking them would stop them scaling.
 func singleton(args []string) bool {
 	switch args[0] {
-	case "read", "web":
+	case "read", "web", "watch":
 		return true
 	case "work":
 		if len(args) < 2 {
@@ -376,6 +379,8 @@ func run(cmd string, args []string, cfg config.Config) error {
 		return read(args, cfg)
 	case "work":
 		return work(args, cfg)
+	case "watch":
+		return runWatch(args, cfg)
 	case "web", "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:

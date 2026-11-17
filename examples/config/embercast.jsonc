@@ -159,6 +159,22 @@
     "model": "gpt-4o-mini",
     "timeout": "30s",     // one call
     "tries": 2,           // calls per cluster: a failed call or an invalid reply is asked again
+    // Budget, per process. Once today's (UTC) spend reaches daily_usd no
+    // call is made until midnight UTC: clusters go out untitled, "llm budget
+    // reached" is logged once. Spend is kept in memory, so a restart resets
+    // it. 0 turns a limit off.
+    "daily_usd": 1,       // ~20 times the measured ~$0.05 a day
+    "per_minute": 30,     // a call over it waits
+    // Dollars per million tokens, by model name as the provider takes it.
+    // The cap needs the price of "model"; a missing one is a config error
+    // while daily_usd is above 0. List prices 2026-11: gpt-4o-mini checked,
+    // the others to check on the provider's pricing page. A key left out
+    // here keeps its default; set a price to 0 rather than deleting it.
+    "prices": {
+      "gpt-4o-mini": {"in": 0.15, "out": 0.6},
+      "gpt-4.1-mini": {"in": 0.4, "out": 1.6},
+      "claude-haiku-4-5-20251001": {"in": 1, "out": 5},
+    },
   },
 
   // work wikiwatch: counts edits and distinct editors per English Wikipedia
@@ -189,5 +205,14 @@
       "end_ratio": 1.5,
       "end_after": 3,
     },
+  },
+
+  // embercast watch: macOS notifications from the logs.
+  "watch": {
+    "poll": "2s",              // how often the logs are read
+    "silent_after": "3m0s",    // a worker that wrote stats lines and then nothing for this long
+    "repeat_after": "15m0s",   // the same alert is not repeated sooner
+    "reconnect_burst": 10,     // this many "source reconnecting" within repeat_after
+    "notify": true,            // false only prints
   },
 }

@@ -28,6 +28,7 @@ type Classifier struct {
 	LLM     llm.Provider
 	Timeout time.Duration // one call
 	Tries   int           // calls per job: an error or a reply that fails validation is asked again
+	Budget  *Budget       // nil: no cap, no rate limit
 }
 
 // Call is one LLM call: what record.go will archive, so the same inputs can
@@ -50,6 +51,9 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 	var calls []Call
 	var err error
 	for range max(c.Tries, 1) {
+		if err = c.Budget.take(ctx); err != nil {
+			break // ErrBudget, or ctx done while waiting: no call made
+		}
 		call := Call{Job: job, Prompt: prompt, Model: c.LLM.Name(), Input: input}
 		cctx, cancel := context.WithTimeout(ctx, c.Timeout)
 		began := time.Now()
@@ -57,6 +61,7 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 		call.Output, call.Usage, err = c.LLM.Chat(cctx, system, []llm.Message{{Role: llm.RoleUser, Content: input}})
 		call.Took = time.Since(began)
 		cancel()
+		c.Budget.spend(call.Usage)
 		if err == nil {
 			if err = parse(call.Output); err != nil {
 				elog.Warn(elog.MsgLLMInvalid, "job", job, elog.Model, call.Model, elog.Err, err.Error(),
