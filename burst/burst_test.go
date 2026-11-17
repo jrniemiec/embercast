@@ -118,6 +118,30 @@ func TestLateItemInClosedBucketDropped(t *testing.T) {
 	}
 }
 
+// A key first seen through a late item (a lagging Kafka partition) must not
+// start in the past: its backlog of buckets would all close at the next
+// Advance, and be reported at once.
+func TestLateItemForNewKeyDropped(t *testing.T) {
+	c := NewCounter(DefaultConfig())
+	c.Add("a", t0, 1)
+	c.Advance(t0.Add(8 * DefaultBucket))
+	if c.Add("new", t0.Add(time.Minute), 5) || c.Len() != 1 {
+		t.Fatalf("late item for a new key was counted; %d keys", c.Len())
+	}
+	if !c.Add("new", t0.Add(8*DefaultBucket+time.Second), 1) {
+		t.Fatal("item in the open bucket for a new key was dropped")
+	}
+	n := 0
+	for _, r := range c.Advance(t0.Add(9 * DefaultBucket)) {
+		if r.Key == "new" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("new key closed %d buckets, want 1", n)
+	}
+}
+
 func TestOutOfOrderItemsLandInTheirBucket(t *testing.T) {
 	s := NewSeries(DefaultBucket)
 	s.Add(t0.Add(7*time.Minute), 1)

@@ -156,15 +156,27 @@ func (c Cluster) Key() string { return c.ID }
 // Spike is a Wikipedia page whose edit rate jumped. A page is a ready-made
 // cluster, so there is no assignment step. Topic wiki.spikes.
 type Spike struct {
-	V       int       `json:"v"`
-	At      time.Time `json:"at"`       // event time of the newest edit in the window
-	Title   string    `json:"title"`    // page title: the identifier and the headline
-	Summary string    `json:"summary"`  // first lines of the page
-	Edits   int       `json:"edits"`    // in the window
-	Editors int       `json:"editors"`  // distinct, in the window
-	NewPage bool      `json:"new_page"` // a brand-new page is a strong signal
-	Burst   float64   `json:"burst"`    // burst score
-	Label   string    `json:"label"`    // vandalism | news | routine, from sampled edits
+	V       int         `json:"v"`
+	At      time.Time   `json:"at"`       // event time of the newest edit in the window
+	Title   string      `json:"title"`    // page title: the identifier and the headline
+	Summary string      `json:"summary"`  // first lines of the page
+	Edits   int         `json:"edits"`    // in the window
+	Editors int         `json:"editors"`  // distinct, in the window
+	NewPage bool        `json:"new_page"` // created while being watched: a brand-new page is a strong signal
+	Burst   float64     `json:"burst"`    // burst score
+	Spiking bool        `json:"spiking"`  // false on the last message, when the spike ended
+	Label   string      `json:"label"`    // vandalism | news | routine, from sampled edits
+	Samples []SpikeEdit `json:"samples"`  // the newest edits, newest last
+}
+
+// SpikeEdit is one of a spike's sample edits: enough to tell vandalism from
+// news, and the revision, so the eval can later check whether it was reverted.
+type SpikeEdit struct {
+	At      time.Time `json:"at"`
+	Rev     int64     `json:"rev"` // the revision the edit made
+	User    string    `json:"user"`
+	Bytes   int       `json:"bytes"` // size change, negative for a removal
+	Comment string    `json:"comment"`
 }
 
 // Key returns the partition key: the page title.

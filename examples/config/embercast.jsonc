@@ -6,7 +6,8 @@
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
 // -run-dir, and each command's own (read bsky -lang, -dir; read wiki -dir;
 // work archive -dir, -roll; work embed -group, -from, -sink; work cluster
-// -group, -replay, -sink, -title; topics -brokers).
+// -group, -replay, -sink, -title; work wikiwatch -group, -replay, -sink;
+// topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
 // Paths are relative to the working directory. Durations are Go duration
@@ -158,5 +159,35 @@
     "model": "gpt-4o-mini",
     "timeout": "30s",     // one call
     "tries": 2,           // calls per cluster: a failed call or an invalid reply is asked again
+  },
+
+  // work wikiwatch: counts edits and distinct editors per English Wikipedia
+  // article (no bots, no Portal:) and marks the spiking pages.
+  "wikiwatch": {
+    "window": "1h0m0s",    // edits and distinct editors are counted over this much edit time
+    "bucket": "5m0s",      // the window drops one bucket at a time
+    // A bursting page spikes only with this many distinct editors in the
+    // window: 5 in an hour happens ~40 times a day (archive, Nov 10-17).
+    "min_editors": 5,
+    "idle_ttl": "6h0m0s",  // a page with no edit for this long, and not spiking, is forgotten
+    "samples": 5,          // newest edits carried by each spike message
+    // Read again at every start, publishing nothing; wiki.edits keeps 3 days.
+    "replay": "6h0m0s",
+    "summary": true,       // fetch each spiking page's first lines from Wikipedia
+    "summary_url": "https://en.wikipedia.org/api/rest_v1/page/summary/",
+    "fetch_timeout": "15s",
+    // Its own burst detector: most pages go days without an edit, so the
+    // floor is low and min_editors does the real filtering.
+    "burst": {
+      "bucket": "5m0s",
+      "recent": 3,
+      "half_life": "6h0m0s",
+      "floor": 0.2,
+      "start_ratio": 3,
+      "start_z": 3,
+      "min_count": 5,
+      "end_ratio": 1.5,
+      "end_after": 3,
+    },
   },
 }

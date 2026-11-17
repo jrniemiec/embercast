@@ -78,6 +78,7 @@ type Result struct {
 type Counter struct {
 	cfg  Config
 	keys map[string]*track
+	now  time.Time // the last Advance: buckets ending at or before it are closed for every key
 }
 
 type track struct {
@@ -94,10 +95,16 @@ func NewCounter(cfg Config) *Counter {
 }
 
 // Add counts n items for key at time at. It returns false, and counts
-// nothing, if at falls in a bucket that has already closed.
+// nothing, if at falls in a bucket that has already closed. That holds for a
+// key not seen before too: its series starts no earlier than the last
+// Advance, so a late item cannot give a new key a backlog of buckets that
+// would all close, and all be reported, at the next Advance.
 func (c *Counter) Add(key string, at time.Time, n int) bool {
 	t, ok := c.keys[key]
 	if !ok {
+		if !c.now.IsZero() && !at.Truncate(c.cfg.Bucket).Add(c.cfg.Bucket).After(c.now) {
+			return false
+		}
 		t = &track{
 			series: NewSeries(c.cfg.Bucket),
 			recent: make([]int, c.cfg.Recent),
@@ -113,6 +120,9 @@ func (c *Counter) Add(key string, at time.Time, n int) bool {
 // returns one Result per closed bucket, oldest first within a key. Each
 // bucket is scored against the baseline before the bucket is added to it.
 func (c *Counter) Advance(now time.Time) []Result {
+	if now.After(c.now) {
+		c.now = now
+	}
 	var out []Result
 	for key, t := range c.keys {
 		start, counts := t.series.Close(now)

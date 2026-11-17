@@ -52,6 +52,7 @@ const (
 
 	// Wikipedia.
 	MsgSpikeDetected = "page spike detected"
+	MsgSpikeEnded    = "page spike ended" // stopped spiking; carries spiked_for
 	MsgPageFetched   = "page fetched"
 
 	// Matching and events. "ember" is product vocabulary only (SPEC section 0),

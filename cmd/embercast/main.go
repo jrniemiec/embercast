@@ -54,6 +54,12 @@ commands:
                 the last 6 h of vectors first, publishing nothing until it
                 logs "replay caught up". One copy runs at a time.
                 embercast work cluster -h for its flags.
+  work wikiwatch
+                Find English Wikipedia articles that suddenly draw many
+                editors (wiki.edits) and publish them to wiki.spikes. State
+                is in memory; every start replays the last 6 h of edits.
+                One copy runs at a time.
+                embercast work wikiwatch -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -108,6 +114,7 @@ Examples:
   embercast work archive wiki.edits                  archive wiki.edits, as a second process
   embercast work embed                               embed new posts into bsky.vectors
   embercast work cluster                             rising clusters into bsky.clusters
+  embercast work wikiwatch                           spiking pages into wiki.spikes
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file

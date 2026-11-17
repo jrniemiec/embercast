@@ -64,11 +64,12 @@ workers:
   archive   a topic (bsky.posts, wiki.edits) to Parquet files for DuckDB
   embed     bsky.posts to vectors on bsky.vectors, via OpenAI
   cluster   bsky.vectors to rising clusters on bsky.clusters
+  wikiwatch wiki.edits to spiking pages on wiki.spikes
 
 embercast work <worker> -h for a worker's flags.
 `
 
-// work runs a worker: archive, embed or cluster.
+// work runs a worker: archive, embed, cluster or wikiwatch.
 func work(args []string, cfg config.Config) error {
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -81,12 +82,14 @@ func work(args []string, cfg config.Config) error {
 		return workEmbed(args, cfg)
 	case "cluster":
 		return workCluster(args, cfg)
+	case "wikiwatch":
+		return workWikiwatch(args, cfg)
 	case "":
 		if wantsHelp(args) {
 			fmt.Fprint(os.Stderr, workUsage)
 			return flag.ErrHelp
 		}
-		return fmt.Errorf("work: name a worker: archive|embed|cluster")
+		return fmt.Errorf("work: name a worker: archive|embed|cluster|wikiwatch")
 	default:
 		return fmt.Errorf("work %s: not implemented yet", name)
 	}

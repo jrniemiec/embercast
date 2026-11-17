@@ -27,6 +27,7 @@ import (
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/jsonc"
 	"github.com/jrniemiec/embercast/source"
+	"github.com/jrniemiec/embercast/wikiwatch"
 	"github.com/jrniemiec/llm"
 )
 
@@ -36,16 +37,17 @@ var DefaultPath = filepath.Join("local", "config", "embercast.jsonc")
 
 // Config is everything embercast reads from the config file.
 type Config struct {
-	Paths    Paths    `json:"paths"`
-	Log      Log      `json:"log"`
-	Kafka    Kafka    `json:"kafka"`
-	Bsky     Bsky     `json:"bsky"`
-	Wiki     Wiki     `json:"wiki"`
-	Archive  Archive  `json:"archive"`
-	Embed    Embed    `json:"embed"`
-	Cluster  Cluster  `json:"cluster"`
-	Burst    Burst    `json:"burst"`
-	Classify Classify `json:"classify"`
+	Paths     Paths     `json:"paths"`
+	Log       Log       `json:"log"`
+	Kafka     Kafka     `json:"kafka"`
+	Bsky      Bsky      `json:"bsky"`
+	Wiki      Wiki      `json:"wiki"`
+	Archive   Archive   `json:"archive"`
+	Embed     Embed     `json:"embed"`
+	Cluster   Cluster   `json:"cluster"`
+	Burst     Burst     `json:"burst"`
+	Classify  Classify  `json:"classify"`
+	Wikiwatch Wikiwatch `json:"wikiwatch"`
 }
 
 // Paths are the directories every command shares.
@@ -148,6 +150,28 @@ type Cluster struct {
 	Title        bool     `json:"title"`         // label rising clusters with classify
 }
 
+// Wikiwatch configures work wikiwatch. Window to Samples map onto
+// wikiwatch.Config; Burst is its own burst detector, tuned for pages. The
+// User-Agent for page info is wiki.user_agent.
+type Wikiwatch struct {
+	Window       Duration `json:"window"`        // edits and distinct editors are counted over this much edit time
+	Bucket       Duration `json:"bucket"`        // the window drops one bucket at a time
+	MinEditors   int      `json:"min_editors"`   // a bursting page spikes only with this many distinct editors
+	IdleTTL      Duration `json:"idle_ttl"`      // a page with no edit for this long, and not spiking, is forgotten
+	Samples      int      `json:"samples"`       // newest edits carried by each spike message
+	Replay       Duration `json:"replay"`        // wiki.edits read again at every start, to rebuild pages and baselines
+	Summary      bool     `json:"summary"`       // fetch each spiking page's first lines from Wikipedia
+	SummaryURL   string   `json:"summary_url"`   // the REST page summary endpoint; the title is appended
+	FetchTimeout Duration `json:"fetch_timeout"` // one page summary request
+	Burst        Burst    `json:"burst"`
+}
+
+// Config returns the wikiwatch settings w describes.
+func (w Wikiwatch) Config() wikiwatch.Config {
+	return wikiwatch.Config{Window: w.Window.D(), Bucket: w.Bucket.D(), MinEditors: w.MinEditors,
+		IdleTTL: w.IdleTTL.D(), Samples: w.Samples}
+}
+
 // Classify configures the LLM calls. The API key is not here: it comes from
 // the provider's environment variable (KeyEnv), so the file can be shared.
 type Classify struct {
@@ -197,6 +221,21 @@ func (c Cluster) Config() cluster.Config {
 		SingletonTTL: c.SingletonTTL.D(),
 		Samples:      c.Samples,
 		MinAuthors:   c.MinAuthors,
+	}
+}
+
+// burstSection is the config form of b.
+func burstSection(b burst.Config) Burst {
+	return Burst{
+		Bucket:     Duration(b.Bucket),
+		Recent:     b.Recent,
+		HalfLife:   Duration(b.HalfLife),
+		Floor:      b.Floor,
+		StartRatio: b.StartRatio,
+		StartZ:     b.StartZ,
+		MinCount:   b.MinCount,
+		EndRatio:   b.EndRatio,
+		EndAfter:   b.EndAfter,
 	}
 }
 
@@ -331,6 +370,18 @@ func Default() Config {
 			MinCount:   burst.DefaultMinCount,
 			EndRatio:   burst.DefaultEndRatio,
 			EndAfter:   burst.DefaultEndAfter,
+		},
+		Wikiwatch: Wikiwatch{
+			Window:       Duration(wikiwatch.DefaultWindow),
+			Bucket:       Duration(wikiwatch.DefaultBucket),
+			MinEditors:   wikiwatch.DefaultMinEditors,
+			IdleTTL:      Duration(wikiwatch.DefaultIdleTTL),
+			Samples:      wikiwatch.DefaultSamples,
+			Replay:       Duration(wikiwatch.DefaultReplay),
+			Summary:      true,
+			SummaryURL:   wikiwatch.SummaryURL,
+			FetchTimeout: Duration(wikiwatch.DefaultFetchTimeout),
+			Burst:        burstSection(wikiwatch.DefaultBurst()),
 		},
 		Classify: Classify{
 			Provider: classify.DefaultProvider,
@@ -538,6 +589,23 @@ func (c Config) Validate() error {
 	}
 	if err := c.Burst.Config().Validate(); err != nil {
 		bad("burst", "%v", err)
+	}
+
+	ww := c.Wikiwatch
+	if err := ww.Config().Validate(); err != nil {
+		bad("wikiwatch", "%v", err)
+	}
+	if ww.Replay < 0 {
+		bad("wikiwatch.replay", "%s is negative", ww.Replay)
+	}
+	if !strings.HasPrefix(ww.SummaryURL, "https://") && !strings.HasPrefix(ww.SummaryURL, "http://") {
+		bad("wikiwatch.summary_url", "%q is not an http:// or https:// URL", ww.SummaryURL)
+	}
+	if ww.FetchTimeout <= 0 {
+		bad("wikiwatch.fetch_timeout", "%s is not positive", ww.FetchTimeout)
+	}
+	if err := ww.Burst.Config().Validate(); err != nil {
+		bad("wikiwatch.burst", "%v", err)
 	}
 
 	k := c.Classify
