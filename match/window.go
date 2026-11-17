@@ -19,21 +19,30 @@ import (
 // 0.47 (local/embercast-fuzzy-match.md).
 const DefaultMinCosine = 0.5
 
-// Config sets the event timeouts and the candidate rule.
+// DefaultJoinCosine is the cosine similarity at which a sighting joins a
+// candidate without a shared word; with one, MinCosine is enough. Same
+// measurement: other clusters on a page's story scored 0.55-0.58.
+const DefaultJoinCosine = 0.6
+
+// Config sets the event timeouts, the candidate rule and the join rule.
 type Config struct {
-	Event     event.Config
-	MinCosine float64 // a sighting and an event this similar are candidates
+	Event      event.Config
+	MinCosine  float64 // a sighting and an event this similar are candidates; with a shared word, it joins
+	JoinCosine float64 // a sighting this similar to a candidate joins it without a shared word
 }
 
 // DefaultConfig returns the defaults.
 func DefaultConfig() Config {
-	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine}
+	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine, JoinCosine: DefaultJoinCosine}
 }
 
 // Validate reports the first setting that would make matching misbehave.
 func (c Config) Validate() error {
-	if c.MinCosine <= 0 || c.MinCosine > 1 {
+	switch {
+	case c.MinCosine <= 0 || c.MinCosine > 1:
 		return errors.New("min_cosine must be in (0, 1]")
+	case c.JoinCosine < c.MinCosine || c.JoinCosine > 1:
+		return errors.New("join_cosine must be in [min_cosine, 1]")
 	}
 	return c.Event.Validate()
 }

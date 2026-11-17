@@ -71,12 +71,13 @@ func (e Event) Config() event.Config {
 // Match configures work match's candidate rule; with Event it maps onto
 // match.Config.
 type Match struct {
-	MinCosine float64 `json:"min_cosine"` // a sighting and an open event this similar are candidates without a shared word
+	MinCosine  float64 `json:"min_cosine"`  // a sighting and an open event this similar are candidates; with a shared word it joins
+	JoinCosine float64 `json:"join_cosine"` // this similar, a sighting joins a candidate without a shared word
 }
 
 // Config returns the match settings m and e describe.
 func (m Match) Config(e Event) match.Config {
-	return match.Config{Event: e.Config(), MinCosine: m.MinCosine}
+	return match.Config{Event: e.Config(), MinCosine: m.MinCosine, JoinCosine: m.JoinCosine}
 }
 
 // Watch configures embercast watch.
@@ -438,7 +439,7 @@ func Default() Config {
 			FadeAfter:  Duration(event.DefaultFadeAfter),
 			CloseAfter: Duration(event.DefaultCloseAfter),
 		},
-		Match: Match{MinCosine: match.DefaultMinCosine},
+		Match: Match{MinCosine: match.DefaultMinCosine, JoinCosine: match.DefaultJoinCosine},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -694,6 +695,9 @@ func (c Config) Validate() error {
 	}
 	if m := c.Match.MinCosine; m <= 0 || m > 1 {
 		bad("match.min_cosine", "%g is not in (0, 1]", m)
+	}
+	if j := c.Match.JoinCosine; j < c.Match.MinCosine || j > 1 {
+		bad("match.join_cosine", "%g is not in [match.min_cosine, 1]", j)
 	}
 
 	k := c.Classify
