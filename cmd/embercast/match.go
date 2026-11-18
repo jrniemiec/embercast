@@ -34,11 +34,13 @@ embedding of its title and first lines (%s), made once.
 
 A sighting of a cluster or page an open event already holds updates that
 event. Otherwise it joins the most similar open event within %s
-(event.open_window) that is at least %.2f similar (match.join_cosine), or
-at least %.2f similar (match.min_cosine) and sharing a word; else it opens
-a new event. A second source family confirms an event. Every minute of
-event time the events' timeouts are applied (event.fade_after,
-event.close_after) and the changes published.
+(event.open_window) that passes the rule; else it opens a new event. A
+cluster joins an event at least %.2f similar (match.join_cosine), and only
+when both are news, live_event, broadcast or discussion. A page joins an
+event at least %.2f similar (match.page_join_cosine), or at least %.2f
+(match.min_cosine) and sharing a word. A second source family confirms
+an event. Every minute of event time the events' timeouts are applied
+(event.fade_after, event.close_after) and the changes published.
 
 State is in memory only. Every start reads the last %s of both topics
 again (-replay, match.replay: open_window plus close_after, so a replay
@@ -77,7 +79,7 @@ func workMatch(args []string, cfg config.Config) error {
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, matchUsage, bus.TopicClusters, bus.TopicSpikes, bus.TopicEvents, cfg.Embed.Model,
-			mc.Event.OpenWindow, mc.JoinCosine, mc.MinCosine, cfg.Match.Replay.D())
+			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine, cfg.Match.Replay.D())
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, matchExamples)
 	}

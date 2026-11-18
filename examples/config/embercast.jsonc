@@ -228,13 +228,16 @@
 
   // Matching a new sighting to an open event (work match). Similarity is the
   // cosine of the vectors: a cluster's centroid, a page's text embedding.
-  // Measured: right pairs 0.64-0.68, same-story neighbours 0.55-0.58,
-  // unrelated at most 0.47.
+  // Measured: right page-cluster pairs 0.64-0.68, unrelated at most 0.47;
+  // cluster-cluster joins half wrong at 0.60-0.70, mostly right above.
+  // A cluster joins only when it and the event are news, live_event,
+  // broadcast or discussion.
   "match": {
     // Candidates: open events within open_window this similar, or sharing a
-    // word. A candidate this similar that shares a word is joined.
+    // word. A page this similar that shares a word joins.
     "min_cosine": 0.5,
-    "join_cosine": 0.6, // this similar, a candidate is joined without a shared word
+    "join_cosine": 0.7,      // this similar, a cluster joins a candidate
+    "page_join_cosine": 0.6, // this similar, a page joins without a shared word
     // Read again at every start to rebuild the open events: open_window plus
     // close_after, so every event still open is rebuilt.
     "replay": "18h0m0s",

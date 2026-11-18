@@ -14,15 +14,20 @@ import (
 )
 
 // DefaultMinCosine is the cosine similarity at which an open event becomes a
-// candidate without a shared word. Measured 2026-11-17: spike text against
-// the right cluster's centroid 0.64-0.68, against unrelated ones at most
-// 0.47 (local/embercast-fuzzy-match.md).
+// candidate without a shared word, and at which a page joins one that
+// shares a word. Measured 2026-11-17: spike text against the right
+// cluster's centroid 0.64-0.68, against unrelated ones at most 0.47.
 const DefaultMinCosine = 0.5
 
-// DefaultJoinCosine is the cosine similarity at which a sighting joins a
-// candidate without a shared word; with one, MinCosine is enough. Same
-// measurement: other clusters on a page's story scored 0.55-0.58.
-const DefaultJoinCosine = 0.6
+// DefaultJoinCosine is the cosine similarity at which a cluster joins a
+// candidate. Measured on the night of 2026-11-17: about half the cluster
+// joins at 0.60-0.70 were another story, most at 0.70-0.80 the same one.
+const DefaultJoinCosine = 0.7
+
+// DefaultPageJoinCosine is the cosine similarity at which a page joins a
+// candidate without a shared word: a page's text scores lower against a
+// centroid than two centroids do, and the right pages scored 0.64-0.67.
+const DefaultPageJoinCosine = 0.6
 
 // DefaultReplay is how much of bsky.clusters and wiki.spikes work match
 // reads again at start: event.DefaultOpenWindow plus
@@ -31,14 +36,16 @@ const DefaultReplay = 18 * time.Hour
 
 // Config sets the event timeouts, the candidate rule and the join rule.
 type Config struct {
-	Event      event.Config
-	MinCosine  float64 // a sighting and an event this similar are candidates; with a shared word, it joins
-	JoinCosine float64 // a sighting this similar to a candidate joins it without a shared word
+	Event          event.Config
+	MinCosine      float64 // a sighting and an event this similar are candidates; a page this similar sharing a word joins
+	JoinCosine     float64 // a cluster this similar to a candidate joins it
+	PageJoinCosine float64 // a page this similar to a candidate joins it without a shared word
 }
 
 // DefaultConfig returns the defaults.
 func DefaultConfig() Config {
-	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine, JoinCosine: DefaultJoinCosine}
+	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine, JoinCosine: DefaultJoinCosine,
+		PageJoinCosine: DefaultPageJoinCosine}
 }
 
 // Validate reports the first setting that would make matching misbehave.
@@ -48,6 +55,8 @@ func (c Config) Validate() error {
 		return errors.New("min_cosine must be in (0, 1]")
 	case c.JoinCosine < c.MinCosine || c.JoinCosine > 1:
 		return errors.New("join_cosine must be in [min_cosine, 1]")
+	case c.PageJoinCosine < c.MinCosine || c.PageJoinCosine > 1:
+		return errors.New("page_join_cosine must be in [min_cosine, 1]")
 	}
 	return c.Event.Validate()
 }
