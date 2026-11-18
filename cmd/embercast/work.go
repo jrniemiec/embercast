@@ -67,11 +67,12 @@ workers:
   embed     bsky.posts to vectors on bsky.vectors, via OpenAI
   cluster   bsky.vectors to rising clusters on bsky.clusters
   wikiwatch wiki.edits to spiking pages on wiki.spikes
+  match     bsky.clusters and wiki.spikes to events on events
 
 embercast work <worker> -h for a worker's flags.
 `
 
-// work runs a worker: archive, embed, cluster or wikiwatch.
+// work runs a worker: archive, embed, cluster, wikiwatch or match.
 func work(args []string, cfg config.Config) error {
 	name := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -86,12 +87,14 @@ func work(args []string, cfg config.Config) error {
 		return workCluster(args, cfg)
 	case "wikiwatch":
 		return workWikiwatch(args, cfg)
+	case "match":
+		return workMatch(args, cfg)
 	case "":
 		if wantsHelp(args) {
 			fmt.Fprint(os.Stderr, workUsage)
 			return flag.ErrHelp
 		}
-		return fmt.Errorf("work: name a worker: archive|embed|cluster|wikiwatch")
+		return fmt.Errorf("work: name a worker: archive|embed|cluster|wikiwatch|match")
 	default:
 		return fmt.Errorf("work %s: not implemented yet", name)
 	}

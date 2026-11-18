@@ -1,0 +1,478 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/embed"
+	"github.com/jrniemiec/embercast/event"
+	"github.com/jrniemiec/embercast/internal/config"
+	"github.com/jrniemiec/embercast/internal/elog"
+	"github.com/jrniemiec/embercast/match"
+	"github.com/jrniemiec/embercast/source"
+)
+
+const matchUsage = `usage: embercast work match [flags]
+
+Turns rising clusters (%s) and spiking pages (%s) into events, and
+publishes every change to %s (-sink=kafka) or prints it (-sink=stdout),
+until Ctrl-C or SIGTERM.
+
+Each titled cluster or spiking page is a sighting; untitled clusters are
+skipped, and so is a page's first message without its first lines (they
+follow within seconds; a page whose fetch failed is placed at its next
+message, by title). A cluster's vector is its centroid; a page's is the
+embedding of its title and first lines (%s), made once.
+
+A sighting of a cluster or page an open event already holds updates that
+event. Otherwise it joins the most similar open event within %s
+(event.open_window) that is at least %.2f similar (match.join_cosine), or
+at least %.2f similar (match.min_cosine) and sharing a word; else it opens
+a new event. A second source family confirms an event. Every minute of
+event time the events' timeouts are applied (event.fade_after,
+event.close_after) and the changes published.
+
+State is in memory only. Every start reads the last %s of both topics
+again (-replay, match.replay: open_window plus close_after, so a replay
+rebuilds every event still open), in event-time order, publishing nothing;
+then it publishes every event the replay touched once, closed ones
+included, logs "replay caught up", and goes live. Offsets are never
+committed. One copy runs at a time.
+
+Logs "event opened" (with the reason no_candidate or too_weak and the best
+candidates), "sighting matched" (a new cluster or page joining an event, with
+reason and candidates), "event confirmed", "event fading", "event closed",
+"event expired unconfirmed". The "stats" line every minute counts sightings,
+decisions, open events and embedding calls. The API key comes from
+OPENAI_API_KEY.
+
+flags (defaults from the config):
+`
+
+const matchExamples = `
+examples:
+  embercast work match
+  embercast work match -sink=stdout -replay 6h | jq -c '{id, state, title, families: [.sightings[].family]}'
+  make -s kafka-tail TOPIC=events | jq -c '{id, state, title, rank}'
+  jq -c 'select(.msg == "sighting matched" or .msg == "event opened") | {msg, source, title, event, reason, candidates}' local/logs/work-match.jsonl
+`
+
+// candidatesLogged is how many candidates a decision's log line carries.
+const candidatesLogged = 3
+
+// workMatch runs work match.
+func workMatch(args []string, cfg config.Config) error {
+	mc := cfg.Match.Config(cfg.Event)
+	fs := flag.NewFlagSet("work match", flag.ContinueOnError)
+	sinkName := fs.String("sink", "kafka", "where events go: kafka (the "+bus.TopicEvents+" topic) or stdout")
+	group := fs.String("group", bus.GroupMatch, "consumer group prefix; it never commits, so the name only labels the readers")
+	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
+	fs.Usage = func() {
+		fmt.Fprintf(os.Stderr, matchUsage, bus.TopicClusters, bus.TopicSpikes, bus.TopicEvents, cfg.Embed.Model,
+			mc.Event.OpenWindow, mc.JoinCosine, mc.MinCosine, cfg.Match.Replay.D())
+		fs.PrintDefaults()
+		fmt.Fprint(os.Stderr, matchExamples)
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *replay < 0 {
+		return fmt.Errorf("work match: -replay %s is negative", *replay)
+	}
+	key := os.Getenv("OPENAI_API_KEY")
+	if key == "" {
+		return fmt.Errorf("work match: OPENAI_API_KEY is not set (spiking pages are embedded)")
+	}
+
+	var sink source.Sink
+	switch *sinkName {
+	case "kafka":
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicEvents, cfg.Kafka.FlushTimeout.D())
+		if err != nil {
+			return err
+		}
+		sink = p
+	case "stdout":
+		sink = source.NewStdoutSink()
+	default:
+		return fmt.Errorf("work match: -sink %q: want kafka or stdout", *sinkName)
+	}
+	defer sink.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	start := time.Now()
+	since := start.Add(-*replay)
+	topics := []string{bus.TopicClusters, bus.TopicSpikes}
+	consumers := make(map[string]*bus.Consumer)
+	for _, topic := range topics {
+		c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group+"."+topic, topic, since, cfg.Kafka.FlushTimeout.D())
+		if err != nil {
+			return err
+		}
+		defer c.Close()
+		consumers[topic] = c
+	}
+
+	log := elog.Default().With(elog.Group, *group)
+	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
+	r := &matchRun{
+		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key),
+		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{}, since: time.Now(),
+	}
+
+	// Replay: both topics up to the live edge, merged in event time, so a
+	// restart rebuilds the same events whatever order the topics arrive in.
+	var items []matchItem
+	if *replay > 0 {
+		for _, topic := range topics {
+			got, err := drain(ctx, consumers[topic], topic, start, r)
+			if err != nil {
+				return err
+			}
+			items = append(items, got...)
+		}
+	}
+	slices.SortStableFunc(items, func(a, b matchItem) int { return a.at().Compare(b.at()) })
+	for _, it := range items {
+		if err := r.handle(ctx, it); err != nil {
+			return err
+		}
+	}
+	r.live = true
+	if err := r.publishDirty(); err != nil {
+		return err
+	}
+	log.Info(elog.MsgCaughtUp, "sightings", len(items), "events", r.w.Len(), "published", r.st.published,
+		elog.Took, time.Since(start).Round(time.Second).String())
+
+	// Live: each topic on its own reader goroutine, decided here in arrival
+	// order. The minute tick keeps timeouts running while both are quiet.
+	feed := make(chan matchItem, 64)
+	for _, topic := range topics {
+		go readTopic(ctx, consumers[topic], topic, feed, r)
+	}
+	tick := time.NewTicker(time.Minute)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			r.logStats()
+			return nil
+		case it := <-feed:
+			if err := r.handle(ctx, it); err != nil {
+				return err
+			}
+		case <-tick.C:
+			if err := r.advance(time.Now().Add(-caughtUp)); err != nil {
+				return err
+			}
+			r.logStats()
+		}
+		if err := r.flush(); err != nil {
+			return err
+		}
+	}
+}
+
+// matchItem is one decoded message from either topic.
+type matchItem struct {
+	cluster *bus.Cluster
+	spike   *bus.Spike
+}
+
+func (it matchItem) at() time.Time {
+	if it.cluster != nil {
+		return it.cluster.At
+	}
+	return it.spike.At
+}
+
+// decode turns a record of topic into an item; bad messages are logged and
+// counted.
+func decode(rec bus.Record, topic string, r *matchRun) (matchItem, bool) {
+	var it matchItem
+	var err error
+	switch topic {
+	case bus.TopicClusters:
+		it.cluster = &bus.Cluster{}
+		err = json.Unmarshal(rec.Value, it.cluster)
+	case bus.TopicSpikes:
+		it.spike = &bus.Spike{}
+		err = json.Unmarshal(rec.Value, it.spike)
+	default:
+		err = fmt.Errorf("unexpected topic %q", topic)
+	}
+	if err != nil {
+		r.st.bad++
+		r.log.Warn(elog.MsgConsumeErr, elog.Topic, topic, elog.Offset, rec.Offset, elog.Reason, "bad message", elog.Err, err)
+		return matchItem{}, false
+	}
+	return it, true
+}
+
+// drain reads c until a poll comes back empty or reaches records published
+// after start: the replay of one topic.
+func drain(ctx context.Context, c *bus.Consumer, topic string, start time.Time, r *matchRun) ([]matchItem, error) {
+	var out []matchItem
+	for ctx.Err() == nil {
+		recs, err := c.Poll(ctx, pollWait)
+		c.Done()
+		if err != nil && ctx.Err() == nil {
+			r.log.Warn(elog.MsgConsumeErr, elog.Err, err.Error())
+			continue
+		}
+		reached := len(recs) == 0
+		for _, rec := range recs {
+			if it, ok := decode(rec, topic, r); ok {
+				out = append(out, it)
+			}
+			reached = reached || !rec.Time.Before(start)
+		}
+		if reached {
+			return out, nil
+		}
+	}
+	return out, ctx.Err()
+}
+
+// readTopic feeds c's messages to feed until ctx ends.
+func readTopic(ctx context.Context, c *bus.Consumer, topic string, feed chan<- matchItem, r *matchRun) {
+	for ctx.Err() == nil {
+		recs, err := c.Poll(ctx, pollWait)
+		c.Done()
+		if err != nil && ctx.Err() == nil {
+			r.log.Warn(elog.MsgConsumeErr, elog.Err, err.Error())
+		}
+		for _, rec := range recs {
+			it, ok := decode(rec, topic, r)
+			if !ok {
+				continue
+			}
+			select {
+			case feed <- it:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
+// matchRun is work match's state.
+type matchRun struct {
+	w    *match.Window
+	sink source.Sink
+	log  *elog.Logger
+	emb  *embed.OpenAI
+
+	clock   time.Time               // newest event time seen
+	next    time.Time               // when Advance runs next, a minute boundary
+	live    bool                    // replay done: publish and log at Info
+	vectors map[string][]float32    // SpikeText → its embedding
+	waited  map[string]bool         // pages whose first message, without a summary, was skipped
+	dirty   map[string]*event.Event // changed during the replay, published once it ends
+	pending bool                    // written since the last flush
+
+	st    matchStats
+	since time.Time
+}
+
+type matchStats struct {
+	sightings, untitled, unsummarized, opened, joined, held, published, bad int
+	embedCalls, embedTokens, embedFailed                                    int
+}
+
+// handle turns one message into a sighting and places it.
+func (r *matchRun) handle(ctx context.Context, it matchItem) error {
+	if err := r.advance(it.at()); err != nil {
+		return err
+	}
+	var s event.Sighting
+	switch {
+	case it.cluster != nil && it.cluster.Title == "":
+		r.st.untitled++ // its titled message follows
+		return nil
+	case it.cluster != nil:
+		s = match.FromCluster(*it.cluster)
+	case it.spike.Summary == "" && !r.waited[it.spike.Title]:
+		r.waited[it.spike.Title] = true // its summary follows within seconds
+		r.st.unsummarized++
+		return nil
+	default:
+		s = match.FromSpike(*it.spike, r.pageVector(ctx, *it.spike))
+	}
+	r.st.sightings++
+	e, ch, d, err := r.w.Place(s, r.clock)
+	if err != nil {
+		r.log.Warn(elog.MsgMatched, elog.Source, s.Source, "ref", s.Ref, elog.Err, err.Error())
+		return nil
+	}
+	r.logDecision(s, e, ch, d)
+	return r.changed(e, ch)
+}
+
+// pageVector returns the embedding of the page's text, made once per text:
+// once per page, twice if the summary came only after the title was used. A
+// failed call is logged and retried on the page's next message; until then
+// the page is matched by its words alone.
+func (r *matchRun) pageVector(ctx context.Context, sp bus.Spike) []float32 {
+	text := match.SpikeText(sp)
+	if v, ok := r.vectors[text]; ok {
+		return v
+	}
+	vecs, tokens, err := r.emb.Embed(ctx, []string{text})
+	r.st.embedCalls++
+	r.st.embedTokens += tokens
+	if err != nil || len(vecs) != 1 {
+		r.st.embedFailed++
+		r.log.Warn(elog.MsgEmbedRetry, elog.Page, sp.Title, elog.Reason, "page not embedded; words only", elog.Err, fmt.Sprint(err))
+		return nil
+	}
+	r.vectors[text] = vecs[0]
+	return vecs[0]
+}
+
+// advance moves the clock to t and, at every minute boundary it passes,
+// applies the event timeouts.
+func (r *matchRun) advance(t time.Time) error {
+	if !t.After(r.clock) {
+		return nil
+	}
+	r.clock = t
+	if r.next.IsZero() {
+		r.next = t.Truncate(time.Minute).Add(time.Minute)
+	}
+	if r.clock.Before(r.next) {
+		return nil
+	}
+	r.next = r.clock.Truncate(time.Minute).Add(time.Minute)
+	for _, u := range r.w.Advance(r.clock) {
+		r.logChange(u.Event, u.Change)
+		if err := r.changed(u.Event, u.Change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// changed publishes e once live, or remembers it for publishDirty.
+func (r *matchRun) changed(e *event.Event, ch event.Change) error {
+	if ch == event.ChangeNone {
+		return nil
+	}
+	if !r.live {
+		r.dirty[e.ID] = e
+		return nil
+	}
+	return r.publish(e)
+}
+
+func (r *matchRun) publish(e *event.Event) error {
+	e.SetRank(r.clock)
+	if err := r.sink.Write(e); err != nil {
+		return err
+	}
+	r.st.published++
+	r.pending = true
+	return nil
+}
+
+// publishDirty publishes once every event the replay changed, oldest first.
+func (r *matchRun) publishDirty() error {
+	es := make([]*event.Event, 0, len(r.dirty))
+	for _, e := range r.dirty {
+		es = append(es, e)
+	}
+	slices.SortFunc(es, func(a, b *event.Event) int { return a.FirstSeen.Compare(b.FirstSeen) })
+	for _, e := range es {
+		if err := r.publish(e); err != nil {
+			return err
+		}
+	}
+	r.dirty = nil
+	return r.flush()
+}
+
+func (r *matchRun) flush() error {
+	if !r.pending {
+		return nil
+	}
+	r.pending = false
+	return r.sink.Flush()
+}
+
+// logDecision logs where a sighting went: held ones at Debug (a cluster is
+// published every few minutes), the rest at Info once live.
+func (r *matchRun) logDecision(s event.Sighting, e *event.Event, ch event.Change, d match.Decision) {
+	logf := r.log.Info
+	if !r.live || d.Reason == match.ReasonHeld {
+		logf = r.log.Debug
+	}
+	msg := elog.MsgMatched
+	switch {
+	case d.Reason == match.ReasonHeld:
+		r.st.held++
+	case d.Join == nil:
+		r.st.opened++
+		msg = elog.MsgEventOpened
+	default:
+		r.st.joined++
+	}
+	attrs := []any{elog.Source, s.Source, "ref", s.Ref, elog.Title, s.Title, elog.Event, e.ID, elog.State, e.State,
+		"change", string(ch), elog.Reason, d.Reason, "candidates", logCandidates(d)}
+	logf(msg, attrs...)
+	if ch == event.ChangeConfirmed || ch == event.ChangeRefreshed {
+		r.logChange(e, ch)
+	}
+}
+
+// logCandidates returns the best few candidates, for the log.
+func logCandidates(d match.Decision) []map[string]any {
+	var out []map[string]any
+	for i, c := range d.Candidates {
+		if i == candidatesLogged {
+			break
+		}
+		out = append(out, map[string]any{elog.Event: c.Event.ID, elog.Title: c.Event.Title,
+			"cosine": round2(c.Cosine), "shared": c.Shared, "chosen": d.Chosen != nil && d.Chosen.Event == c.Event})
+	}
+	return out
+}
+
+// logChange logs an event's state change, at Info once live.
+func (r *matchRun) logChange(e *event.Event, ch event.Change) {
+	msg := map[event.Change]string{
+		event.ChangeConfirmed: elog.MsgEventConfirmed, event.ChangeRefreshed: elog.MsgEventConfirmed,
+		event.ChangeFaded: elog.MsgEventFading, event.ChangeClosed: elog.MsgEventClosed, event.ChangeExpired: elog.MsgEventExpired,
+	}[ch]
+	if msg == "" {
+		return
+	}
+	logf := r.log.Info
+	if !r.live {
+		logf = r.log.Debug
+	}
+	logf(msg, elog.Event, e.ID, elog.Title, e.Title, elog.State, e.State,
+		"change", string(ch), "families", e.Families(), "sightings", len(e.Sightings))
+}
+
+func (r *matchRun) logStats() {
+	lag := ""
+	if !r.clock.IsZero() {
+		lag = time.Since(r.clock).Round(time.Second).String()
+	}
+	r.log.Info(elog.MsgStats, "sightings", r.st.sightings, "untitled", r.st.untitled, "unsummarized", r.st.unsummarized, "opened", r.st.opened,
+		"joined", r.st.joined, "held", r.st.held, "events", r.w.Len(), "published", r.st.published,
+		"embed_calls", r.st.embedCalls, elog.Tokens, r.st.embedTokens, "embed_failed", r.st.embedFailed,
+		"bad", r.st.bad, "lag", lag, "live", r.live, elog.Took, time.Since(r.since).Round(time.Second).String())
+	r.st, r.since = matchStats{}, time.Now()
+}

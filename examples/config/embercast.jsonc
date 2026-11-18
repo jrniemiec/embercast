@@ -235,5 +235,8 @@
     // word. A candidate this similar that shares a word is joined.
     "min_cosine": 0.5,
     "join_cosine": 0.6, // this similar, a candidate is joined without a shared word
+    // Read again at every start to rebuild the open events: open_window plus
+    // close_after, so every event still open is rebuilt.
+    "replay": "18h0m0s",
   },
 }

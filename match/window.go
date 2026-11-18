@@ -24,6 +24,11 @@ const DefaultMinCosine = 0.5
 // measurement: other clusters on a page's story scored 0.55-0.58.
 const DefaultJoinCosine = 0.6
 
+// DefaultReplay is how much of bsky.clusters and wiki.spikes work match
+// reads again at start: event.DefaultOpenWindow plus
+// event.DefaultCloseAfter, so the replay sees every event still open.
+const DefaultReplay = 18 * time.Hour
+
 // Config sets the event timeouts, the candidate rule and the join rule.
 type Config struct {
 	Event      event.Config

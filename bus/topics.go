@@ -48,8 +48,12 @@ const (
 //
 // events is compacted: Kafka keeps the newest message per event ID, so web
 // can rebuild its whole view by reading the topic from the beginning
-// (SPEC section 5). Retention on a compacted topic bounds how long a deleted
-// key's tombstone survives, not the events themselves.
+// (SPEC section 5). With cleanup.policy=compact alone, Kafka ignores
+// retention.ms: the newest message per event is kept forever (a deleted
+// key's tombstone lasts delete.retention.ms, default 1 day). Compaction
+// only rewrites closed segments, and a segment closes after 7 days or 1 GB
+// by default, so until then every version of an event is still in the
+// topic; readers keep the last message per ID.
 var Specs = []Spec{
 	{TopicPosts, 6, 1, 3 * 24 * time.Hour, false, "author DID", "read bsky"},
 	// One day: vectors are recomputed from the archived text when needed,

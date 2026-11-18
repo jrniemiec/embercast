@@ -60,6 +60,12 @@ commands:
                 is in memory; every start replays the last 6 h of edits.
                 One copy runs at a time.
                 embercast work wikiwatch -h for its flags.
+  work match    Turn rising clusters and spiking pages into events on the
+                events topic: a sighting joins the most similar open event
+                or opens one; a second source family confirms it. State is
+                in memory; every start replays the last 18 h of both topics.
+                One copy runs at a time.
+                embercast work match -h for its flags.
   watch         Follow every log and show a macOS notification on errors,
                 lost stream data, the LLM budget, reconnect storms and
                 workers gone silent. embercast watch -h for its flags.
@@ -74,8 +80,7 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read gdelt, work wikiwatch|match,
-web, eval, digest.
+Planned, not implemented yet: read gdelt, web, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
 and also to stderr with -v. So "| jq" sees posts (with -sink=stdout), and
@@ -118,6 +123,7 @@ Examples:
   embercast work embed                               embed new posts into bsky.vectors
   embercast work cluster                             rising clusters into bsky.clusters
   embercast work wikiwatch                           spiking pages into wiki.spikes
+  embercast work match                               clusters and spikes into events
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
   embercast -config /tmp/test.jsonc read bsky        run with another config file

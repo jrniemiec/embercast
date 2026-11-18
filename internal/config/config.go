@@ -71,8 +71,9 @@ func (e Event) Config() event.Config {
 // Match configures work match's candidate rule; with Event it maps onto
 // match.Config.
 type Match struct {
-	MinCosine  float64 `json:"min_cosine"`  // a sighting and an open event this similar are candidates; with a shared word it joins
-	JoinCosine float64 `json:"join_cosine"` // this similar, a sighting joins a candidate without a shared word
+	MinCosine  float64  `json:"min_cosine"`  // a sighting and an open event this similar are candidates; with a shared word it joins
+	JoinCosine float64  `json:"join_cosine"` // this similar, a sighting joins a candidate without a shared word
+	Replay     Duration `json:"replay"`      // both topics read again at every start, to rebuild the open events
 }
 
 // Config returns the match settings m and e describe.
@@ -439,7 +440,7 @@ func Default() Config {
 			FadeAfter:  Duration(event.DefaultFadeAfter),
 			CloseAfter: Duration(event.DefaultCloseAfter),
 		},
-		Match: Match{MinCosine: match.DefaultMinCosine, JoinCosine: match.DefaultJoinCosine},
+		Match: Match{MinCosine: match.DefaultMinCosine, JoinCosine: match.DefaultJoinCosine, Replay: Duration(match.DefaultReplay)},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -698,6 +699,9 @@ func (c Config) Validate() error {
 	}
 	if j := c.Match.JoinCosine; j < c.Match.MinCosine || j > 1 {
 		bad("match.join_cosine", "%g is not in [match.min_cosine, 1]", j)
+	}
+	if c.Match.Replay < 0 {
+		bad("match.replay", "%s is negative", c.Match.Replay)
 	}
 
 	k := c.Classify
