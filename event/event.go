@@ -52,6 +52,37 @@ type Sighting struct {
 	Burst     float64   `json:"burst"`      // burst score
 	Active    bool      `json:"active"`     // still rising or spiking
 	Vector    []float32 `json:"-"`          // unit length: a cluster's centroid, a page's text embedding; match only, not published
+
+	// What a person reads and clicks on the web page.
+	Description string `json:"description"` // a cluster's: one or two sentences from classify. A page's: its first lines
+	URL         string `json:"url"`         // a page's Wikipedia URL; empty for a cluster
+	Posts       []Post `json:"posts"`       // a cluster's example posts, one per author
+	Links       []Link `json:"links"`       // a cluster's most shared link cards
+	Edits       []Edit `json:"edits"`       // a page's newest edits, newest first
+}
+
+// Post is one example post of a cluster.
+type Post struct {
+	Text string `json:"text"`
+	URL  string `json:"url"`  // the post on bsky.app
+	Card *Link  `json:"card"` // its link card, or nil
+}
+
+// Link is a linked page: a post's link card, or one of a cluster's most
+// shared ones with the number of distinct authors who shared it.
+type Link struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Shares      int    `json:"shares,omitempty"`
+}
+
+// Edit is one recent edit of a page.
+type Edit struct {
+	At      time.Time `json:"at"`
+	User    string    `json:"user"`
+	Comment string    `json:"comment"`
+	Bytes   int       `json:"bytes"` // size change, negative for a removal
 }
 
 // Event states. An event opens unconfirmed, not "rising": a cluster's rising
@@ -71,7 +102,7 @@ type Event struct {
 	State       string     `json:"state"`
 	Expired     bool       `json:"expired"`  // closed without ever being confirmed
 	Title       string     `json:"title"`    // from the best sighting; see Add
-	Summary     string     `json:"summary"`  // from classify, once confirmed; empty until then
+	Summary     string     `json:"summary"`  // what happened: the best sighting's description; see derive
 	Category    string     `json:"category"` //
 	Kind        string     `json:"kind"`     // of the best social sighting; web filters on it
 	Entities    []string   `json:"entities"` // every sighting's, first seen first

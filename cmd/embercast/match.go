@@ -139,7 +139,8 @@ func workMatch(args []string, cfg config.Config) error {
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 	r := &matchRun{
 		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key),
-		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{}, since: time.Now(),
+		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{},
+		sent: map[string]string{}, since: time.Now(),
 	}
 
 	// Replay: both topics up to the live edge, merged in event time, so a
@@ -292,6 +293,7 @@ type matchRun struct {
 	vectors map[string][]float32    // SpikeText → its embedding
 	waited  map[string]bool         // pages whose first message, without a summary, was skipped
 	dirty   map[string]*event.Event // changed during the replay, published once it ends
+	sent    map[string]string       // event ID → what was last published, without updated_at and rank
 	pending bool                    // written since the last flush
 
 	st    matchStats
@@ -299,8 +301,8 @@ type matchRun struct {
 }
 
 type matchStats struct {
-	sightings, untitled, unsummarized, opened, joined, held, merged, published, bad int
-	embedCalls, embedTokens, embedFailed                                            int
+	sightings, untitled, unsummarized, opened, joined, held, merged, published, unchanged, bad int
+	embedCalls, embedTokens, embedFailed                                                       int
 }
 
 // handle turns one message into a sighting and places it.
@@ -400,8 +402,26 @@ func (r *matchRun) changed(e *event.Event, ch event.Change) error {
 	return r.publish(e)
 }
 
+// publish writes e unless it is what was last published for its ID, apart
+// from updated_at and rank: a cluster is published again every few minutes,
+// often with nothing new to show.
 func (r *matchRun) publish(e *event.Event) error {
 	e.SetRank(r.clock)
+	same := *e
+	same.UpdatedAt, same.Rank = time.Time{}, 0
+	b, err := json.Marshal(same)
+	if err != nil {
+		return err
+	}
+	if r.sent[e.ID] == string(b) {
+		r.st.unchanged++
+		return nil
+	}
+	if e.State == event.Closed {
+		delete(r.sent, e.ID) // published for the last time
+	} else {
+		r.sent[e.ID] = string(b)
+	}
 	if err := r.sink.Write(e); err != nil {
 		return err
 	}
@@ -518,7 +538,7 @@ func (r *matchRun) logStats() {
 		lag = time.Since(r.clock).Round(time.Second).String()
 	}
 	r.log.Info(elog.MsgStats, "sightings", r.st.sightings, "untitled", r.st.untitled, "unsummarized", r.st.unsummarized, "opened", r.st.opened,
-		"joined", r.st.joined, "held", r.st.held, "merged", r.st.merged, "events", r.w.Len(), "published", r.st.published,
+		"joined", r.st.joined, "held", r.st.held, "merged", r.st.merged, "events", r.w.Len(), "published", r.st.published, "unchanged", r.st.unchanged,
 		"embed_calls", r.st.embedCalls, elog.Tokens, r.st.embedTokens, "embed_failed", r.st.embedFailed,
 		"bad", r.st.bad, "lag", lag, "live", r.live, elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = matchStats{}, time.Now()

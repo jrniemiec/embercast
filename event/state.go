@@ -127,13 +127,13 @@ func (e *Event) Advance(now time.Time, cfg Config) Change {
 }
 
 // derive sets the fields that follow from the sightings: first seen and its
-// source, the title, kind and category of the best sighting, and the
-// entities of all of them.
+// source, the title, summary, kind and category of the best sighting, and
+// the entities of all of them.
 func (e *Event) derive() {
 	ss := e.byFirstSeen()
 	e.FirstSeen, e.FirstSource = ss[0].FirstSeen, ss[0].Source
 	if b := best(e.Sightings); b.Title != "" {
-		e.Title, e.Category = b.Title, b.Category
+		e.Title, e.Summary, e.Category = b.Title, b.Description, b.Category
 	}
 	if b := bestSocial(e.Sightings); b != nil {
 		e.Kind = b.Kind
