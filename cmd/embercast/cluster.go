@@ -354,10 +354,15 @@ func (r *clusterRun) askTitle(c *cluster.Cluster) {
 		return // asked again at a bucket after midnight UTC, while it still rises
 	}
 	texts := make([]string, len(c.Samples))
+	links := make([]string, len(c.Samples))
 	for i, s := range c.Samples {
 		texts[i] = s.Text
+		if s.Card != nil {
+			links[i] = s.Card.Title
+		}
 	}
-	if r.titler.ask(titleReq{id: c.ID, in: classify.TitleInput{Posts: c.Posts(), Authors: c.Authors(), Texts: texts}}) {
+	in := classify.TitleInput{Posts: c.Posts(), Authors: c.Authors(), Texts: texts, Links: links}
+	if r.titler.ask(titleReq{id: c.ID, in: in}) {
 		r.pending[c.ID] = true
 		r.tries[c.ID]++
 	}
@@ -410,13 +415,15 @@ func (r *clusterRun) titled(res titleRes) error {
 		return nil
 	}
 	l := res.reply
-	c.Label = cluster.Label{Title: l.Title, Category: l.Category, Kind: l.Kind, Keywords: l.Keywords, Entities: l.Entities}
+	c.Label = cluster.Label{Title: l.Title, Description: l.Description, Category: l.Category, Kind: l.Kind,
+		Keywords: l.Keywords, Entities: l.Entities}
 	r.st.titled++
 	model := ""
 	if len(res.calls) > 0 {
 		model = res.calls[0].Model
 	}
-	r.log.Info(elog.MsgClusterTitled, elog.Cluster, c.ID, "kind", l.Kind, elog.Title, l.Title, elog.Category, l.Category,
+	r.log.Info(elog.MsgClusterTitled, elog.Cluster, c.ID, "kind", l.Kind, elog.Title, l.Title, "description", l.Description,
+		elog.Category, l.Category,
 		"keywords", l.Keywords, "entities", l.Entities, elog.Reason, l.Reason, elog.Posts, c.Posts(),
 		elog.Model, model, "prompt", classify.TitlePrompt, "calls", len(res.calls), "tokens_in", in, "tokens_out", out,
 		elog.Took, took.Round(time.Millisecond).String())
@@ -424,7 +431,7 @@ func (r *clusterRun) titled(res titleRes) error {
 	if !ok {
 		return nil
 	}
-	m.Title, m.Category, m.Kind = l.Title, l.Category, l.Kind
+	m.Title, m.Description, m.Category, m.Kind = l.Title, l.Description, l.Category, l.Kind
 	m.Keywords, m.Entities = slices.Clone(l.Keywords), slices.Clone(l.Entities)
 	r.last[c.ID] = m
 	if err := r.sink.Write(m); err != nil {

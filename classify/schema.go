@@ -20,19 +20,21 @@ var Categories = []string{"politics", "world", "business", "tech", "science", "h
 
 // Limits on a title reply.
 const (
-	MaxTitleRunes = 100 // the prompt asks for 80
-	MaxKeywords   = 6
-	MaxEntities   = 6
+	MaxTitleRunes       = 100 // the prompt asks for 80
+	MaxDescriptionRunes = 300 // the prompt asks for 240; longer is cut, not retried
+	MaxKeywords         = 6
+	MaxEntities         = 6
 )
 
 // TitleReply is the model's answer for one cluster.
 type TitleReply struct {
-	Title    string   `json:"title"`
-	Category string   `json:"category"`
-	Keywords []string `json:"keywords"`
-	Entities []string `json:"entities"`
-	Kind     string   `json:"kind"`
-	Reason   string   `json:"reason"`
+	Title       string   `json:"title"`
+	Description string   `json:"description"` // may be empty: the title is what a retry is for
+	Category    string   `json:"category"`
+	Keywords    []string `json:"keywords"`
+	Entities    []string `json:"entities"`
+	Kind        string   `json:"kind"`
+	Reason      string   `json:"reason"`
 }
 
 // parseTitle reads a reply: one JSON object, possibly wrapped in a code
@@ -47,6 +49,10 @@ func parseTitle(s string) (TitleReply, error) {
 		return r, err
 	}
 	r.Title = strings.TrimSpace(r.Title)
+	r.Description = strings.Join(strings.Fields(r.Description), " ")
+	if d := []rune(r.Description); len(d) > MaxDescriptionRunes {
+		r.Description = string(d[:MaxDescriptionRunes])
+	}
 	r.Category = strings.ToLower(strings.TrimSpace(r.Category))
 	r.Kind = strings.ToLower(strings.TrimSpace(r.Kind))
 	r.Reason = strings.TrimSpace(r.Reason)

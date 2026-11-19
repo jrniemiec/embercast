@@ -8,9 +8,9 @@ import (
 )
 
 // TitlePrompt is the version of the title prompt in use.
-const TitlePrompt = "title-v2"
+const TitlePrompt = "title-v3"
 
-//go:embed prompts/title-v2.txt
+//go:embed prompts/title-v3.txt
 var titlePrompt string
 
 // maxSampleRunes cuts each example post; a Bluesky post is at most 300
@@ -22,6 +22,7 @@ type TitleInput struct {
 	Posts   int      // in the window
 	Authors int      // distinct, in the window
 	Texts   []string // example posts, one per author
+	Links   []string // each example post's link card title, in the same order; empty for none
 }
 
 // Title names a rising cluster and says what kind of thing it is. The
@@ -43,6 +44,9 @@ func titleInput(in TitleInput) string {
 		t = strings.Join(strings.Fields(t), " ")
 		if r := []rune(t); len(r) > maxSampleRunes {
 			t = string(r[:maxSampleRunes])
+		}
+		if i < len(in.Links) && in.Links[i] != "" {
+			t += " [link: " + strings.Join(strings.Fields(in.Links[i]), " ") + "]"
 		}
 		fmt.Fprintf(&b, "%d. %s\n", i+1, t)
 	}

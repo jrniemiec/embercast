@@ -34,11 +34,12 @@ type Cluster struct {
 
 // Label is what classify says a cluster is about.
 type Label struct {
-	Title    string
-	Category string
-	Kind     string
-	Keywords []string
-	Entities []string
+	Title       string
+	Description string
+	Category    string
+	Kind        string
+	Keywords    []string
+	Entities    []string
 }
 
 // Sample is one example post.

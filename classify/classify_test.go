@@ -32,7 +32,8 @@ func (f *fakeLLM) ChatStream(context.Context, string, []llm.Message, func(string
 	panic("not used")
 }
 
-const good = `{"title": "Rams vs. Cardinals: live NFL game", "category": "Sports",
+const good = `{"title": "Rams vs. Cardinals: live NFL game", "description": " The Rams lead  the Cardinals 3-0. ",
+	"category": "Sports",
 	"keywords": ["Rams", " Cardinals ", "Rams", ""], "entities": ["Los Angeles Rams"],
 	"kind": "live_event", "reason": "a game in progress"}`
 
@@ -57,7 +58,7 @@ func TestParseTitle(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if r.Category != "sports" || r.Kind != "live_event" ||
+				if r.Category != "sports" || r.Kind != "live_event" || r.Description != "The Rams lead the Cardinals 3-0." ||
 					strings.Join(r.Keywords, "|") != "Rams|Cardinals" {
 					t.Errorf("parseTitle = %+v", r)
 				}
@@ -123,5 +124,22 @@ func TestCallMessage(t *testing.T) {
 	if bad.Err == "" || bad.Output != "no" || ok.Err != "" || ok.Subject != "c1" || ok.Prompt != TitlePrompt ||
 		ok.TokensIn != 100 || ok.TokensOut != 20 || ok.At.IsZero() || ok.Input != calls[1].Input {
 		t.Errorf("messages = %+v, %+v", bad, ok)
+	}
+}
+
+// A sample's link card title follows it, marked as the page's headline.
+func TestTitleInputLinks(t *testing.T) {
+	got := titleInput(TitleInput{Posts: 3, Authors: 2, Texts: []string{"wow", "same"},
+		Links: []string{"Myanmar committed genocide, court rules", ""}})
+	if !strings.Contains(got, "1. wow [link: Myanmar committed genocide, court rules]\n2. same\n") {
+		t.Errorf("input:\n%s", got)
+	}
+}
+
+// A long description is cut, not retried.
+func TestParseTitleLongDescription(t *testing.T) {
+	r, err := parseTitle(`{"title": "t", "description": "` + strings.Repeat("x", 400) + `", "category": "sports", "kind": "news"}`)
+	if err != nil || len([]rune(r.Description)) != MaxDescriptionRunes {
+		t.Errorf("parseTitle: %v, %d runes", err, len([]rune(r.Description)))
 	}
 }

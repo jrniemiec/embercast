@@ -18,23 +18,24 @@ func Snapshot(u Update) bus.Cluster {
 		samples[i], texts[i], cards[i] = s.URI, s.Text, s.Card
 	}
 	return bus.Cluster{
-		V:        bus.ClusterV,
-		At:       c.Last,
-		ID:       c.ID,
-		Title:    c.Label.Title,
-		Category: c.Label.Category,
-		Kind:     c.Label.Kind,
-		Keywords: slices.Clone(c.Label.Keywords),
-		Entities: slices.Clone(c.Label.Entities),
-		Centroid: slices.Clone(c.centroid), // the cluster keeps moving it
-		Posts:    c.Posts(),
-		Authors:  c.Authors(),
-		Burst:    u.Score.Ratio,
-		Rising:   c.Rising,
-		Samples:  samples,
-		Texts:    texts,
-		Cards:    cards,
-		Links:    c.Links(),
+		V:           bus.ClusterV,
+		At:          c.Last,
+		ID:          c.ID,
+		Title:       c.Label.Title,
+		Description: c.Label.Description,
+		Category:    c.Label.Category,
+		Kind:        c.Label.Kind,
+		Keywords:    slices.Clone(c.Label.Keywords),
+		Entities:    slices.Clone(c.Label.Entities),
+		Centroid:    slices.Clone(c.centroid), // the cluster keeps moving it
+		Posts:       c.Posts(),
+		Authors:     c.Authors(),
+		Burst:       u.Score.Ratio,
+		Rising:      c.Rising,
+		Samples:     samples,
+		Texts:       texts,
+		Cards:       cards,
+		Links:       c.Links(),
 	}
 }
 
