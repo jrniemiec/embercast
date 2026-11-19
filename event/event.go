@@ -101,8 +101,8 @@ type Event struct {
 	ID          string     `json:"id"`
 	State       string     `json:"state"`
 	Expired     bool       `json:"expired"`  // closed without ever being confirmed
-	Title       string     `json:"title"`    // from the best sighting; see Add
-	Summary     string     `json:"summary"`  // what happened: the best sighting's description; see derive
+	Title       string     `json:"title"`    // the LLM's headline once summarized, else the best sighting's; see derive
+	Summary     string     `json:"summary"`  // what happened: the LLM's summary once summarized, else the best sighting's description
 	Category    string     `json:"category"` //
 	Kind        string     `json:"kind"`     // of the best social sighting; web filters on it
 	Entities    []string   `json:"entities"` // every sighting's, first seen first
@@ -115,6 +115,9 @@ type Event struct {
 	ClosedAt    time.Time  `json:"closed_at"`   // zero until closed
 	WindowFrom  time.Time  `json:"window_from"` // where OpenWindow counts from, if later than FirstSeen: the younger event's start, after a merge
 	MergedInto  string     `json:"merged_into"` // closed by a merge: the event that holds its sightings now
+
+	SummarizedAt time.Time `json:"summarized_at"` // when the LLM last wrote title and summary from all sightings; zero: never
+	Mixed        bool      `json:"mixed"`         // the LLM found the sightings are about more than one story
 }
 
 // V is the current schema version of Event.

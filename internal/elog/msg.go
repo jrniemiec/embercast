@@ -57,15 +57,17 @@ const (
 
 	// Matching and events. "ember" is product vocabulary only (SPEC section 0),
 	// so these say what the state machine says.
-	MsgEventOpened    = "event opened" // unconfirmed: one family has seen it
-	MsgEventConfirmed = "event confirmed"
-	MsgEventFading    = "event fading"
-	MsgEventClosed    = "event closed"
-	MsgEventExpired   = "event expired unconfirmed"
-	MsgEventMerged    = "events merged"
-	MsgMatched        = "sighting matched"
-	MsgNearMiss       = "sighting below match threshold"
-	MsgLateSighting   = "sighting too late to count"
+	MsgEventOpened     = "event opened" // unconfirmed: one family has seen it
+	MsgEventConfirmed  = "event confirmed"
+	MsgEventFading     = "event fading"
+	MsgEventClosed     = "event closed"
+	MsgEventExpired    = "event expired unconfirmed"
+	MsgEventMerged     = "events merged"
+	MsgEventSummarized = "event summarized"     // the LLM wrote title and summary from all sightings
+	MsgSummaryFailed   = "event summary failed" // every try failed; carries calls
+	MsgMatched         = "sighting matched"
+	MsgNearMiss        = "sighting below match threshold"
+	MsgLateSighting    = "sighting too late to count"
 
 	// LLM.
 	MsgLLMCall       = "llm call"

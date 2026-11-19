@@ -247,5 +247,11 @@
     // Read again at every start to rebuild the open events: open_window plus
     // close_after, so every event still open is rebuilt.
     "replay": "18h0m0s",
+    // The LLM writes an event's headline and summary from all its sightings
+    // when it is confirmed or merged, or gains summary_after sightings; at
+    // most once per summary_every. Smaller events keep their best sighting's.
+    "summary_min_sightings": 2,
+    "summary_after": 3,
+    "summary_every": "10m0s",
   },
 }

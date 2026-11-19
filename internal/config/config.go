@@ -77,6 +77,10 @@ type Match struct {
 	MergeCosine     float64  `json:"merge_cosine"`      // two open events with clusters this similar merge
 	PageMergeCosine float64  `json:"page_merge_cosine"` // two open events with a page and another sighting this similar merge
 	Replay          Duration `json:"replay"`            // both topics read again at every start, to rebuild the open events
+
+	SummaryMinSightings int      `json:"summary_min_sightings"` // events with fewer sightings keep the best sighting's title and description
+	SummaryAfter        int      `json:"summary_after"`         // new sightings since the last summary that ask for another
+	SummaryEvery        Duration `json:"summary_every"`         // at most one summary per event this often
 }
 
 // Config returns the match settings m and e describe.
@@ -446,7 +450,9 @@ func Default() Config {
 		},
 		Match: Match{MinCosine: match.DefaultMinCosine, JoinCosine: match.DefaultJoinCosine,
 			PageJoinCosine: match.DefaultPageJoinCosine, MergeCosine: match.DefaultMergeCosine,
-			PageMergeCosine: match.DefaultPageMergeCosine, Replay: Duration(match.DefaultReplay)},
+			PageMergeCosine: match.DefaultPageMergeCosine, Replay: Duration(match.DefaultReplay),
+			SummaryMinSightings: match.DefaultSummaryMinSightings, SummaryAfter: match.DefaultSummaryAfter,
+			SummaryEvery: Duration(match.DefaultSummaryEvery)},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -717,6 +723,15 @@ func (c Config) Validate() error {
 	}
 	if c.Match.Replay < 0 {
 		bad("match.replay", "%s is negative", c.Match.Replay)
+	}
+	if c.Match.SummaryMinSightings < 1 {
+		bad("match.summary_min_sightings", "%d is below 1", c.Match.SummaryMinSightings)
+	}
+	if c.Match.SummaryAfter < 1 {
+		bad("match.summary_after", "%d is below 1", c.Match.SummaryAfter)
+	}
+	if c.Match.SummaryEvery <= 0 {
+		bad("match.summary_every", "%s is not positive", c.Match.SummaryEvery)
 	}
 
 	k := c.Classify

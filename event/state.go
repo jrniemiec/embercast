@@ -128,12 +128,16 @@ func (e *Event) Advance(now time.Time, cfg Config) Change {
 
 // derive sets the fields that follow from the sightings: first seen and its
 // source, the title, summary, kind and category of the best sighting, and
-// the entities of all of them.
+// the entities of all of them. Once summarized, title and summary are the
+// LLM's until the next SetSummary.
 func (e *Event) derive() {
 	ss := e.byFirstSeen()
 	e.FirstSeen, e.FirstSource = ss[0].FirstSeen, ss[0].Source
 	if b := best(e.Sightings); b.Title != "" {
-		e.Title, e.Summary, e.Category = b.Title, b.Description, b.Category
+		e.Category = b.Category
+		if e.SummarizedAt.IsZero() {
+			e.Title, e.Summary = b.Title, b.Description
+		}
 	}
 	if b := bestSocial(e.Sightings); b != nil {
 		e.Kind = b.Kind
@@ -195,4 +199,10 @@ func bestSocial(ss []Sighting) *Sighting {
 		}
 	}
 	return b
+}
+
+// SetSummary sets the headline and summary the LLM wrote from all of e's
+// sightings at now. They stay until the next SetSummary.
+func (e *Event) SetSummary(title, summary string, mixed bool, now time.Time) {
+	e.Title, e.Summary, e.Mixed, e.SummarizedAt, e.UpdatedAt = title, summary, mixed, now, now
 }

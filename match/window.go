@@ -29,6 +29,16 @@ const DefaultJoinCosine = 0.7
 // centroid than two centroids do, and the right pages scored 0.64-0.67.
 const DefaultPageJoinCosine = 0.6
 
+// Defaults for summarizing events (work match): an event of at least
+// DefaultSummaryMinSightings sightings is summarized by the LLM when it is
+// confirmed or merged, or has DefaultSummaryAfter new sightings since its
+// last summary; at most once per DefaultSummaryEvery.
+const (
+	DefaultSummaryMinSightings = 2
+	DefaultSummaryAfter        = 3
+	DefaultSummaryEvery        = 10 * time.Minute
+)
+
 // DefaultReplay is how much of bsky.clusters and wiki.spikes work match
 // reads again at start: event.DefaultOpenWindow plus
 // event.DefaultCloseAfter, so the replay sees every event still open.

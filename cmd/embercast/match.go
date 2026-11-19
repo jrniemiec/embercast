@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jrniemiec/embercast/bus"
+	"github.com/jrniemiec/embercast/classify"
 	"github.com/jrniemiec/embercast/embed"
 	"github.com/jrniemiec/embercast/event"
 	"github.com/jrniemiec/embercast/internal/config"
@@ -41,7 +42,13 @@ cluster joins an event at least %.2f similar (match.join_cosine), and only
 when both are news, live_event, broadcast or discussion. A page joins an
 event at least %.2f similar (match.page_join_cosine), or at least %.2f
 (match.min_cosine) and sharing a word. A second source family confirms
-an event. Every minute of event time the events' timeouts are applied
+an event. With -summarize (the default), the LLM (classify section) writes
+the headline and summary of every event of at least %d sightings
+(match.summary_min_sightings) from all of them: first once it has them,
+again when it is confirmed or merged or has %d new sightings
+(match.summary_after), at most once per %s (match.summary_every); not
+during the replay, and once for each such event after it. Smaller events
+keep their best sighting's title and description. Every minute of event time the events' timeouts are applied
 (event.fade_after, event.close_after), then open events that are one story
 merge: two events whose clusters are at least %.2f similar
 (match.merge_cosine, both of a story kind), or with a page and another
@@ -61,7 +68,8 @@ Logs "event opened" (with the reason no_candidate or too_weak and the best
 candidates), "sighting matched" (a new cluster or page joining an event, with
 reason and candidates), "event confirmed", "event fading", "event closed",
 "event expired unconfirmed", "events merged" (the surviving event, the
-merged ones and the pairs that linked them). The "stats" line every minute counts sightings,
+merged ones and the pairs that linked them), "event summarized" (the LLM's
+title and summary, with the title it replaced). The "stats" line every minute counts sightings,
 decisions, open events and embedding calls. The API key comes from
 OPENAI_API_KEY.
 
@@ -86,10 +94,12 @@ func workMatch(args []string, cfg config.Config) error {
 	sinkName := fs.String("sink", "kafka", "where events go: kafka (the "+bus.TopicEvents+" topic) or stdout")
 	group := fs.String("group", bus.GroupMatch, "consumer group prefix; it never commits, so the name only labels the readers")
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
+	summarize := fs.Bool("summarize", true, "have the LLM write the headline and summary of events with several sightings (classify section)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, matchUsage, bus.TopicClusters, bus.TopicSpikes, bus.TopicEvents, cfg.Embed.Model,
-			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine, mc.MergeCosine, mc.PageMergeCosine,
-			cfg.Match.Replay.D())
+			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine,
+			cfg.Match.SummaryMinSightings, cfg.Match.SummaryAfter, cfg.Match.SummaryEvery.D(),
+			mc.MergeCosine, mc.PageMergeCosine, cfg.Match.Replay.D())
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, matchExamples)
 	}
@@ -104,7 +114,20 @@ func workMatch(args []string, cfg config.Config) error {
 		return fmt.Errorf("work match: OPENAI_API_KEY is not set (spiking pages are embedded)")
 	}
 
-	var sink source.Sink
+	var cl *classify.Classifier
+	if *summarize {
+		env := cfg.Classify.KeyEnv()
+		ckey := os.Getenv(env)
+		if ckey == "" {
+			return fmt.Errorf("work match: %s is not set (or run with -summarize=false)", env)
+		}
+		var err error
+		if cl, err = cfg.Classify.Classifier(ckey); err != nil {
+			return fmt.Errorf("work match: %w", err)
+		}
+	}
+
+	var sink, calls source.Sink // calls: nil unless kafka and summarizing
 	switch *sinkName {
 	case "kafka":
 		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicEvents, cfg.Kafka.FlushTimeout.D())
@@ -112,6 +135,15 @@ func workMatch(args []string, cfg config.Config) error {
 			return err
 		}
 		sink = p
+		if cl != nil {
+			cp, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicLLMCalls, cfg.Kafka.FlushTimeout.D())
+			if err != nil {
+				p.Close()
+				return err
+			}
+			calls = cp
+			defer cp.Close()
+		}
 	case "stdout":
 		sink = source.NewStdoutSink()
 	default:
@@ -140,7 +172,15 @@ func workMatch(args []string, cfg config.Config) error {
 	r := &matchRun{
 		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key),
 		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{},
-		sent: map[string]string{}, since: time.Now(),
+		sent: map[string]string{}, since: time.Now(), calls: calls, sums: map[string]*summaryState{},
+		sumMin: cfg.Match.SummaryMinSightings, sumAfter: cfg.Match.SummaryAfter, sumEvery: cfg.Match.SummaryEvery.D(),
+	}
+	var summaries chan summaryRes // nil without a summarizer: never ready
+	if cl != nil {
+		sctx, cancel := context.WithCancel(ctx)
+		r.sum = startSummarizer(sctx, cl)
+		summaries = r.sum.results
+		defer func() { cancel(); r.sum.stop() }() // abort a call in flight, then wait for it
 	}
 
 	// Replay: both topics up to the live edge, merged in event time, so a
@@ -165,6 +205,10 @@ func workMatch(args []string, cfg config.Config) error {
 	if err := r.publishDirty(); err != nil {
 		return err
 	}
+	for _, e := range r.w.Events() {
+		r.noteSummary(e, event.ChangeNone) // each event of several sightings gets its first summary
+	}
+	r.askSummaries()
 	log.Info(elog.MsgCaughtUp, "sightings", len(items), "events", r.w.Len(), "published", r.st.published,
 		elog.Took, time.Since(start).Round(time.Second).String())
 
@@ -190,7 +234,12 @@ func workMatch(args []string, cfg config.Config) error {
 				return err
 			}
 			r.logStats()
+		case res := <-summaries:
+			if err := r.summarized(res); err != nil {
+				return err
+			}
 		}
+		r.askSummaries()
 		if err := r.flush(); err != nil {
 			return err
 		}
@@ -296,6 +345,13 @@ type matchRun struct {
 	sent    map[string]string       // event ID → what was last published, without updated_at and rank
 	pending bool                    // written since the last flush
 
+	sum      *summarizer              // nil: -summarize=false
+	calls    source.Sink              // llm.calls; nil: not recorded
+	sums     map[string]*summaryState // open event ID → its summaries
+	sumMin   int                      // match.summary_min_sightings
+	sumAfter int                      // match.summary_after
+	sumEvery time.Duration            // match.summary_every
+
 	st    matchStats
 	since time.Time
 }
@@ -303,6 +359,7 @@ type matchRun struct {
 type matchStats struct {
 	sightings, untitled, unsummarized, opened, joined, held, merged, published, unchanged, bad int
 	embedCalls, embedTokens, embedFailed                                                       int
+	summarized, summaryFailed, tokensIn, tokensOut                                             int
 }
 
 // handle turns one message into a sighting and places it.
@@ -331,6 +388,7 @@ func (r *matchRun) handle(ctx context.Context, it matchItem) error {
 		return nil
 	}
 	r.logDecision(s, e, ch, d)
+	r.noteSummary(e, ch)
 	return r.changed(e, ch)
 }
 
@@ -378,6 +436,7 @@ func (r *matchRun) advance(t time.Time) error {
 	for _, m := range r.w.Merge(r.clock) {
 		r.st.merged += len(m.From)
 		r.logMerge(m)
+		r.noteSummary(m.Into, changeMerged)
 		if err := r.changed(m.Into, m.Change); err != nil {
 			return err
 		}
@@ -540,6 +599,7 @@ func (r *matchRun) logStats() {
 	r.log.Info(elog.MsgStats, "sightings", r.st.sightings, "untitled", r.st.untitled, "unsummarized", r.st.unsummarized, "opened", r.st.opened,
 		"joined", r.st.joined, "held", r.st.held, "merged", r.st.merged, "events", r.w.Len(), "published", r.st.published, "unchanged", r.st.unchanged,
 		"embed_calls", r.st.embedCalls, elog.Tokens, r.st.embedTokens, "embed_failed", r.st.embedFailed,
+		"summarized", r.st.summarized, "summary_failed", r.st.summaryFailed, "tokens_in", r.st.tokensIn, "tokens_out", r.st.tokensOut,
 		"bad", r.st.bad, "lag", lag, "live", r.live, elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = matchStats{}, time.Now()
 }
