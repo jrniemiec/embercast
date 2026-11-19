@@ -63,6 +63,7 @@ const (
 	MsgEventClosed     = "event closed"
 	MsgEventExpired    = "event expired unconfirmed"
 	MsgEventMerged     = "events merged"
+	MsgStaleClosed     = "stale events closed"  // open on the events topic, not held after the replay
 	MsgEventSummarized = "event summarized"     // the LLM wrote title and summary from all sightings
 	MsgSummaryFailed   = "event summary failed" // every try failed; carries calls
 	MsgMatched         = "sighting matched"

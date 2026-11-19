@@ -61,7 +61,10 @@ State is in memory only. Every start reads the last %s of both topics
 again (-replay, match.replay: open_window plus close_after, so a replay
 rebuilds every event still open), in event-time order, publishing nothing;
 then it publishes every event the replay touched once, closed ones
-included, logs "replay caught up", and goes live. Offsets are never
+included; reads the whole events topic and publishes closed every event
+still open there that the replay did not rebuild (a restart can rebuild a
+story under new IDs; logs "stale events closed"); logs "replay caught up",
+and goes live. Offsets are never
 committed. One copy runs at a time.
 
 Logs "event opened" (with the reason no_candidate or too_weak and the best
@@ -203,6 +206,9 @@ func workMatch(args []string, cfg config.Config) error {
 	}
 	r.live = true
 	if err := r.publishDirty(); err != nil {
+		return err
+	}
+	if err := r.closeStale(ctx, cfg.Kafka.Brokers, *group+"."+bus.TopicEvents, cfg.Kafka.FlushTimeout.D()); err != nil {
 		return err
 	}
 	for _, e := range r.w.Events() {
@@ -487,6 +493,59 @@ func (r *matchRun) publish(e *event.Event) error {
 	r.st.published++
 	r.pending = true
 	return nil
+}
+
+// closeStale publishes closed every event the events topic still has open
+// but the window does not hold. A restart rebuilds events from the replay,
+// and a story whose events form differently (other rules, a merge) gets new
+// IDs; without this the old IDs would stay open on the topic for good. It
+// reads the whole topic (compacted: about one message per event), after
+// publishDirty, so the last message of each ID is the newest.
+func (r *matchRun) closeStale(ctx context.Context, brokers []string, group string, timeout time.Duration) error {
+	c, err := bus.NewConsumerSince(brokers, group, bus.TopicEvents, time.Unix(0, 0), timeout)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	last := make(map[string]*event.Event)
+	for ctx.Err() == nil {
+		recs, err := c.Poll(ctx, pollWait)
+		c.Done()
+		if err != nil && ctx.Err() == nil {
+			r.log.Warn(elog.MsgConsumeErr, elog.Topic, bus.TopicEvents, elog.Err, err.Error())
+			continue
+		}
+		if len(recs) == 0 {
+			break // the end of the topic: only work match writes it, and it is here
+		}
+		for _, rec := range recs {
+			e := &event.Event{}
+			if err := json.Unmarshal(rec.Value, e); err != nil || e.ID == "" {
+				r.st.bad++
+				continue
+			}
+			last[e.ID] = e
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var titles []string
+	n := 0
+	for _, e := range last {
+		if e.State == event.Closed || r.w.Get(e.ID) != nil {
+			continue
+		}
+		e.State, e.ClosedAt, e.UpdatedAt = event.Closed, r.clock, r.clock
+		if err := r.publish(e); err != nil {
+			return err
+		}
+		if n++; len(titles) < 5 {
+			titles = append(titles, e.Title)
+		}
+	}
+	r.log.Info(elog.MsgStaleClosed, "read", len(last), "closed", n, "titles", titles)
+	return r.flush()
 }
 
 // publishDirty publishes once every event the replay changed, oldest first.
