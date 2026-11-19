@@ -57,7 +57,7 @@
     // default timeout.
     "failover_after": 3,
     "lang": "en",                  // declared language to keep; "en" also keeps en-US, en-GB
-    "min_runes": 32,               // shorter posts rarely say what happened
+    "min_runes": 32,               // shorter posts rarely say what happened; a link card's title counts
 
     "read_timeout": "30s",  // silence this long means the connection is dead
     "first_retry": "1s",    // first reconnect delay; doubles up to max_retry

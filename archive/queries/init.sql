@@ -17,7 +17,7 @@
 -- created_at and stays as a second version. Querying the files directly
 -- (FROM 'local/data/archive/...') still sees the duplicates.
 CREATE VIEW posts AS
-  SELECT * FROM read_parquet('local/data/archive/bsky_posts/*/*.parquet', hive_partitioning = true)
+  SELECT * FROM read_parquet('local/data/archive/bsky_posts/*/*.parquet', hive_partitioning = true, union_by_name = true)
   QUALIFY row_number() OVER (PARTITION BY uri, created_at ORDER BY published_at) = 1;
 
 -- Every archived English Wikipedia edit, with dt; bots and non-articles

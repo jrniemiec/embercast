@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 )
 
@@ -39,12 +40,32 @@ const (
 // repost), in English, long enough to carry meaning. Topic bsky.posts.
 type Post struct {
 	V       int       `json:"v"`
-	At      time.Time `json:"at"`       // post creation time, from the record
-	URI     string    `json:"uri"`      // at://… unique ID
-	Author  string    `json:"author"`   // DID, not the handle: handles change
-	Text    string    `json:"text"`     //
-	Lang    []string  `json:"lang"`     // as declared by the client
-	ReplyTo string    `json:"reply_to"` // empty if not a reply
+	At      time.Time `json:"at"`              // post creation time, from the record
+	URI     string    `json:"uri"`             // at://… unique ID
+	Author  string    `json:"author"`          // DID, not the handle: handles change
+	Text    string    `json:"text"`            //
+	Lang    []string  `json:"lang"`            // as declared by the client
+	ReplyTo string    `json:"reply_to"`        // empty if not a reply
+	Card    *Card     `json:"card,omitempty"`  // the link card, if the post has one
+	Links   []string  `json:"links,omitempty"` // full URLs linked in the text, in order, without repeats
+}
+
+// Card is a post's link card (app.bsky.embed.external): the page it links
+// to, with the title and description the page gave. About one English post
+// in six has one.
+type Card struct {
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+// EmbedText returns the text a post is embedded and matched by: its text
+// and its link card's title, which for a bare link is all there is.
+func (p Post) EmbedText() string {
+	if p.Card == nil || p.Card.Title == "" {
+		return p.Text
+	}
+	return strings.TrimSpace(p.Text + "\n" + p.Card.Title)
 }
 
 // Key returns the partition key: the author's DID, so one author's posts stay
@@ -61,8 +82,10 @@ type Vector struct {
 	Author  string    `json:"author"`   // DID
 	Text    string    `json:"text"`     // as posted, not as prepared for the model
 	ReplyTo string    `json:"reply_to"` // empty if not a reply
-	Model   string    `json:"model"`    // vectors from different models do not compare
-	Vector  Floats    `json:"vector"`   // unit length, so a dot product is the cosine
+	Card    *Card     `json:"card,omitempty"`
+	Links   []string  `json:"links,omitempty"`
+	Model   string    `json:"model"`  // vectors from different models do not compare
+	Vector  Floats    `json:"vector"` // unit length, so a dot product is the cosine
 }
 
 // Key returns the partition key: the author's DID, as on bsky.posts.

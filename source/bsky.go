@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -352,11 +353,86 @@ type record struct {
 			URI string `json:"uri"`
 		} `json:"parent"`
 	} `json:"reply"`
+	Embed  *recordEmbed `json:"embed"`
+	Facets []struct {
+		Features []struct {
+			Type string `json:"$type"`
+			URI  string `json:"uri"`
+		} `json:"features"`
+	} `json:"facets"`
+}
+
+// recordEmbed is a post's embed, reduced to its link card: an external embed
+// has it directly, a quote with media (recordWithMedia) under media.
+type recordEmbed struct {
+	External *external `json:"external"`
+	Media    *struct {
+		External *external `json:"external"`
+	} `json:"media"`
+}
+
+type external struct {
+	URI         string `json:"uri"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+const facetLink = "app.bsky.richtext.facet#link"
+
+// card returns the post's link card, or nil.
+func (r *record) card() *bus.Card {
+	if r.Embed == nil {
+		return nil
+	}
+	x := r.Embed.External
+	if x == nil && r.Embed.Media != nil {
+		x = r.Embed.Media.External
+	}
+	if x == nil || x.URI == "" || gifHost(x.URI) {
+		return nil
+	}
+	return &bus.Card{URL: x.URI, Title: strings.TrimSpace(x.Title), Description: strings.TrimSpace(x.Description)}
+}
+
+// gifHosts serve the GIFs Bluesky's GIF picker posts as link cards: a
+// reaction, not a share, titled by the GIF ("Scooby Doo's Fred Humping Air
+// Vent"). Their cards are ignored, so they neither keep a short post nor
+// name a cluster.
+var gifHosts = []string{"tenor.com", "klipy.com", "giphy.com"}
+
+func gifHost(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	h := u.Hostname()
+	for _, g := range gifHosts {
+		if h == g || strings.HasSuffix(h, "."+g) {
+			return true
+		}
+	}
+	return false
+}
+
+// links returns the full URLs the text links to, in order, without repeats.
+// The text itself often shows them shortened ("nytimes.com/2026/11/...").
+func (r *record) links() []string {
+	var out []string
+	for _, f := range r.Facets {
+		for _, x := range f.Features {
+			if x.Type == facetLink && x.URI != "" && !slices.Contains(out, x.URI) {
+				out = append(out, x.URI)
+			}
+		}
+	}
+	return out
 }
 
 // toPost applies the filter and builds the post. It returns the drop reason
 // when the event is rejected, and clamped when createdAt was not trusted.
-// Posts shorter than minRunes are dropped.
+// Posts shorter than minRunes are dropped, counting the link card's title:
+// a bare link to an article ("newrepublic.com/post/218138/...", 31 runes)
+// is a news share, and its card says what it is about.
 func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop string, clamped bool) {
 	if ev.Kind != "commit" || ev.Commit == nil || ev.Commit.Operation != "create" || ev.Commit.Record == nil {
 		return bus.Post{}, dropNotCreate, false
@@ -369,7 +445,12 @@ func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop stri
 		return bus.Post{}, dropOtherLang, false
 	}
 	text := strings.TrimSpace(r.Text)
-	if utf8.RuneCountInString(text) < minRunes {
+	card := r.card()
+	n := utf8.RuneCountInString(text)
+	if card != nil {
+		n += utf8.RuneCountInString(card.Title)
+	}
+	if n < minRunes {
 		return bus.Post{}, dropShort, false
 	}
 
@@ -381,6 +462,8 @@ func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop stri
 		Author: ev.DID,
 		Text:   text,
 		Lang:   r.Langs,
+		Card:   card,
+		Links:  r.links(),
 	}
 	if r.Reply != nil {
 		p.ReplyTo = r.Reply.Parent.URI

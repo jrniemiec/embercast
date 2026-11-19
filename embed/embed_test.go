@@ -55,3 +55,18 @@ func TestEmbedReturnsNothingOnError(t *testing.T) {
 		t.Errorf("got %v, %v; want nil and an error", vs, err)
 	}
 }
+
+// A bare link is embedded by its card's title, and the card travels on.
+func TestEmbedBareLinkByCardTitle(t *testing.T) {
+	o, _ := fakeOpenAI(t, func(int) int { return 0 })
+	e := NewEmbedder(o, 2, 2, 100, 5, 1000)
+	card := &bus.Card{URL: "https://example.com/x", Title: "Quake hits Valparaiso"}
+	vs, st, err := e.Embed(context.Background(), []bus.Post{{URI: "1", Author: "a", Text: "example.com/x", Card: card,
+		Links: []string{card.URL}}})
+	if err != nil || st.Short != 0 || len(vs) != 1 {
+		t.Fatalf("err %v, stats %+v, %d vectors", err, st, len(vs))
+	}
+	if vs[0].Text != "example.com/x" || vs[0].Card != card || len(vs[0].Links) != 1 {
+		t.Errorf("vector: %+v", vs[0])
+	}
+}

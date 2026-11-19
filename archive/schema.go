@@ -32,7 +32,17 @@ type Post struct {
 	Text        string    `parquet:"text,zstd"`
 	Lang        []string  `parquet:"lang,list"`
 	ReplyTo     string    `parquet:"reply_to,zstd"` // empty if not a reply
+	Card        *Card     `parquet:"card,optional"` // the link card; null without one, and in files from before 2026-11-19
+	Links       []string  `parquet:"links,list"`    // full URLs linked in the text
 	V           int32     `parquet:"v"`             // the message's schema version, bus.PostV
+}
+
+// Card is a post's link card, a struct column: card.url, card.title,
+// card.description.
+type Card struct {
+	URL         string `parquet:"url,zstd"`
+	Title       string `parquet:"title,zstd"`
+	Description string `parquet:"description,zstd"`
 }
 
 // PostFrom makes the row for p, published to Kafka at publishedAt. Times
@@ -50,8 +60,17 @@ func PostFrom(p bus.Post, publishedAt time.Time) Post {
 		Text:        p.Text,
 		Lang:        p.Lang,
 		ReplyTo:     p.ReplyTo,
+		Card:        cardFrom(p.Card),
+		Links:       p.Links,
 		V:           int32(p.V),
 	}
+}
+
+func cardFrom(c *bus.Card) *Card {
+	if c == nil {
+		return nil
+	}
+	return &Card{URL: c.URL, Title: c.Title, Description: c.Description}
 }
 
 // Edit is one row of the wiki_edits table: every edit read from wiki.edits,

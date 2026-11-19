@@ -23,7 +23,9 @@ import (
 const readUsage = `usage: embercast read bsky [flags]
 
 Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping posts
-declared as %q (-lang) of at least %d characters (bsky.min_runes).
+declared as %q (-lang) of at least %d characters (bsky.min_runes), counting
+a link card's title. A post keeps its link card (url, title, description;
+GIF-picker cards ignored) and the full URLs it links to.
 
 With -sink=kafka (the default), posts are published to the %s topic,
 keyed by author DID. With -sink=file, they are appended to one JSONL file per

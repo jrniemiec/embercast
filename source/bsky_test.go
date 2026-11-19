@@ -419,3 +419,68 @@ func TestRunStaysAfterAHealthyHangUp(t *testing.T) {
 		t.Errorf("moved to the other host after hang-ups that delivered events")
 	}
 }
+
+// A bare link to an article, 31 runes, is kept for its card's title, and
+// carries the card and the full URL; a short post without a card is not.
+func TestToPostLinkCard(t *testing.T) {
+	ev := decode(t, `{"did":"did:plc:a","time_us":1795052389750608,"cursor":7,"kind":"commit",
+		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3n2m",
+		"record":{"text":"newrepublic.com/post/218138/...","createdAt":"2026-11-19T01:39:46.183Z","langs":["en"],
+		"facets":[{"index":{"byteStart":0,"byteEnd":31},"features":[{"$type":"app.bsky.richtext.facet#link",
+			"uri":"https://newrepublic.com/post/218138/van-hollen-schumer-iran-israel"}]},
+			{"index":{"byteStart":0,"byteEnd":1},"features":[{"$type":"app.bsky.richtext.facet#tag","tag":"x"}]}],
+		"embed":{"$type":"app.bsky.embed.external","external":{
+			"uri":"https://newrepublic.com/post/218138/van-hollen-schumer-iran-israel",
+			"title":"What Would Democrats Look Like Under Van Hollen's Leadership?",
+			"description":"He probably won't win.","thumb":{"$type":"blob"}}}}}}`)
+	p, drop, _ := toPost(ev, "en", DefaultMinRunes)
+	if drop != "" {
+		t.Fatalf("dropped: %s", drop)
+	}
+	if p.Card == nil || p.Card.Title != "What Would Democrats Look Like Under Van Hollen's Leadership?" ||
+		p.Card.Description != "He probably won't win." || !strings.HasPrefix(p.Card.URL, "https://newrepublic.com/") {
+		t.Errorf("card: %+v", p.Card)
+	}
+	if len(p.Links) != 1 || p.Links[0] != p.Card.URL {
+		t.Errorf("links: %v", p.Links)
+	}
+	if got := p.EmbedText(); got != p.Text+"\n"+p.Card.Title {
+		t.Errorf("EmbedText: %q", got)
+	}
+
+	if _, drop, _ := toPost(decode(t, postEvent(1, []string{"en"}, "newrepublic.com/post/218138/...")), "en", DefaultMinRunes); drop != dropShort {
+		t.Errorf("bare link without a card: drop %q", drop)
+	}
+}
+
+// A quote post with media has its card under media.
+func TestToPostCardInRecordWithMedia(t *testing.T) {
+	ev := decode(t, `{"did":"did:plc:a","time_us":1795052389750608,"cursor":7,"kind":"commit",
+		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3n2n",
+		"record":{"text":"`+longText+`","createdAt":"2026-11-19T01:39:46.183Z","langs":["en"],
+		"embed":{"$type":"app.bsky.embed.recordWithMedia","record":{"record":{"uri":"at://x"}},
+			"media":{"$type":"app.bsky.embed.external","external":{"uri":"https://example.com/a","title":"A","description":""}}}}}}`)
+	p, _, _ := toPost(ev, "en", DefaultMinRunes)
+	if p.Card == nil || p.Card.URL != "https://example.com/a" || len(p.Links) != 0 {
+		t.Errorf("card %+v, links %v", p.Card, p.Links)
+	}
+}
+
+// A GIF from the GIF picker is not a link card.
+func TestToPostIgnoresGIFCard(t *testing.T) {
+	ev := decode(t, `{"did":"did:plc:a","time_us":1795052389750608,"cursor":7,"kind":"commit",
+		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3n2o",
+		"record":{"text":"","createdAt":"2026-11-19T01:39:46.183Z","langs":["en"],
+		"embed":{"$type":"app.bsky.embed.external","external":{"uri":"https://static.klipy.com/ii/4e7b","title":"Scooby Doo's Fred Humping Air Vent","description":""}}}}}`)
+	if _, drop, _ := toPost(ev, "en", DefaultMinRunes); drop != dropShort {
+		t.Errorf("GIF-only post: drop %q", drop)
+	}
+	for _, u := range []string{"https://media.tenor.com/x.gif", "https://giphy.com/gifs/x", "https://static.klipy.com/ii/1"} {
+		if !gifHost(u) {
+			t.Errorf("%s not a GIF host", u)
+		}
+	}
+	if gifHost("https://notklipy.com/x") || gifHost("https://www.youtube.com/watch?v=1") {
+		t.Error("not a GIF host")
+	}
+}

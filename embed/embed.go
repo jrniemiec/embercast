@@ -71,7 +71,7 @@ func (e *Embedder) Embed(ctx context.Context, posts []bus.Post) ([]bus.Vector, S
 	vecs := make(map[string][]float32)
 	var todo []string
 	for i, p := range posts {
-		t := Prepare(p.Text, e.MaxRunes)
+		t := Prepare(p.EmbedText(), e.MaxRunes)
 		if len([]rune(t)) < e.MinRunes {
 			st.Short++
 			continue
@@ -108,7 +108,7 @@ func (e *Embedder) Embed(ctx context.Context, posts []bus.Post) ([]bus.Vector, S
 		}
 		out = append(out, bus.Vector{
 			V: bus.VectorV, At: p.At, URI: p.URI, Author: p.Author,
-			Text: p.Text, ReplyTo: p.ReplyTo,
+			Text: p.Text, ReplyTo: p.ReplyTo, Card: p.Card, Links: p.Links,
 			Model: e.Model.Model, Vector: vecs[texts[i]],
 		})
 	}
