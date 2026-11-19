@@ -105,14 +105,15 @@ func (e *Event) Add(s Sighting, now time.Time) (Change, error) {
 	return ChangeUpdated, nil
 }
 
-// Advance applies the timeouts at now: an unconfirmed event expires after
-// OpenWindow, a confirmed one with no active sighting fades after FadeAfter,
+// Advance applies the timeouts at now: an unconfirmed event expires
+// OpenWindow after it was first seen (after WindowFrom, if a merge set a
+// later start), a confirmed one with no active sighting fades after FadeAfter,
 // a fading one closes after CloseAfter. Times are event times, so a replay
 // gives the same states.
 func (e *Event) Advance(now time.Time, cfg Config) Change {
 	quiet := now.Sub(e.LastSeen())
 	switch {
-	case e.State == Unconfirmed && now.Sub(e.FirstSeen) >= cfg.OpenWindow:
+	case e.State == Unconfirmed && now.Sub(e.windowStart()) >= cfg.OpenWindow:
 		e.State, e.Expired, e.ClosedAt, e.UpdatedAt = Closed, true, now, now
 		return ChangeExpired
 	case e.State == Confirmed && !e.Active() && quiet >= cfg.FadeAfter:

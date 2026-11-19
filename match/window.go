@@ -34,18 +34,21 @@ const DefaultPageJoinCosine = 0.6
 // event.DefaultCloseAfter, so the replay sees every event still open.
 const DefaultReplay = 18 * time.Hour
 
-// Config sets the event timeouts, the candidate rule and the join rule.
+// Config sets the event timeouts, the candidate rule, the join rule and the
+// merge rule.
 type Config struct {
-	Event          event.Config
-	MinCosine      float64 // a sighting and an event this similar are candidates; a page this similar sharing a word joins
-	JoinCosine     float64 // a cluster this similar to a candidate joins it
-	PageJoinCosine float64 // a page this similar to a candidate joins it without a shared word
+	Event           event.Config
+	MinCosine       float64 // a sighting and an event this similar are candidates; a page this similar sharing a word joins
+	JoinCosine      float64 // a cluster this similar to a candidate joins it
+	PageJoinCosine  float64 // a page this similar to a candidate joins it without a shared word
+	MergeCosine     float64 // two events with clusters this similar merge
+	PageMergeCosine float64 // two events with a page and another sighting this similar merge
 }
 
 // DefaultConfig returns the defaults.
 func DefaultConfig() Config {
 	return Config{Event: event.DefaultConfig(), MinCosine: DefaultMinCosine, JoinCosine: DefaultJoinCosine,
-		PageJoinCosine: DefaultPageJoinCosine}
+		PageJoinCosine: DefaultPageJoinCosine, MergeCosine: DefaultMergeCosine, PageMergeCosine: DefaultPageMergeCosine}
 }
 
 // Validate reports the first setting that would make matching misbehave.
@@ -57,6 +60,10 @@ func (c Config) Validate() error {
 		return errors.New("join_cosine must be in [min_cosine, 1]")
 	case c.PageJoinCosine < c.MinCosine || c.PageJoinCosine > 1:
 		return errors.New("page_join_cosine must be in [min_cosine, 1]")
+	case c.MergeCosine < c.MinCosine || c.MergeCosine > 1:
+		return errors.New("merge_cosine must be in [min_cosine, 1]")
+	case c.PageMergeCosine < c.MinCosine || c.PageMergeCosine > 1:
+		return errors.New("page_merge_cosine must be in [min_cosine, 1]")
 	}
 	return c.Event.Validate()
 }
@@ -64,14 +71,16 @@ func (c Config) Validate() error {
 // Window holds the open events, those not yet closed, with two indexes: a
 // sighting's source and ref to the event holding it, so a cluster or page
 // published again updates its event, and a word to the events using it,
-// for candidates. A closed event is dropped at the next Advance; a later
+// for candidates. It also remembers which events changed since the last
+// Merge. A closed event is dropped at the next Advance; a later
 // sighting of the same cluster or page then opens a new event. No clock of
 // its own: every time is passed in.
 type Window struct {
-	cfg    Config
-	events map[string]*event.Event        // by ID
-	byRef  map[string]string              // refKey → event ID
-	byWord map[string]map[string]struct{} // word → event IDs
+	cfg     Config
+	events  map[string]*event.Event        // by ID
+	byRef   map[string]string              // refKey → event ID
+	byWord  map[string]map[string]struct{} // word → event IDs
+	touched map[string]bool                // event IDs opened or changed since the last Merge
 }
 
 // Update is one change Advance made to an event, to publish.
@@ -83,10 +92,11 @@ type Update struct {
 // NewWindow returns an empty Window.
 func NewWindow(cfg Config) *Window {
 	return &Window{
-		cfg:    cfg,
-		events: make(map[string]*event.Event),
-		byRef:  make(map[string]string),
-		byWord: make(map[string]map[string]struct{}),
+		cfg:     cfg,
+		events:  make(map[string]*event.Event),
+		byRef:   make(map[string]string),
+		byWord:  make(map[string]map[string]struct{}),
+		touched: make(map[string]bool),
 	}
 }
 
@@ -134,6 +144,7 @@ func (w *Window) Open(s event.Sighting, now time.Time) (*event.Event, event.Chan
 	e := event.Open(s, now)
 	w.events[e.ID] = e
 	w.index(e)
+	w.touched[e.ID] = true
 	return e, event.ChangeOpened, nil
 }
 
@@ -143,6 +154,7 @@ func (w *Window) Add(e *event.Event, s event.Sighting, now time.Time) (event.Cha
 	w.unindex(e)
 	ch, err := e.Add(s, now)
 	w.index(e)
+	w.touched[e.ID] = true
 	return ch, err
 }
 
@@ -159,6 +171,7 @@ func (w *Window) Advance(now time.Time) []Update {
 		if e.State == event.Closed {
 			w.unindex(e)
 			delete(w.events, e.ID)
+			delete(w.touched, e.ID)
 		}
 	}
 	return ups

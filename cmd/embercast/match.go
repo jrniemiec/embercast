@@ -34,13 +34,21 @@ embedding of its title and first lines (%s), made once.
 
 A sighting of a cluster or page an open event already holds updates that
 event. Otherwise it joins the most similar open event within %s
-(event.open_window) that passes the rule; else it opens a new event. A
+(event.open_window) that passes the rule and started at most that long
+before it; else it opens a new event, so a long story becomes one event
+per open_window. A
 cluster joins an event at least %.2f similar (match.join_cosine), and only
 when both are news, live_event, broadcast or discussion. A page joins an
 event at least %.2f similar (match.page_join_cosine), or at least %.2f
 (match.min_cosine) and sharing a word. A second source family confirms
 an event. Every minute of event time the events' timeouts are applied
-(event.fade_after, event.close_after) and the changes published.
+(event.fade_after, event.close_after), then open events that are one story
+merge: two events whose clusters are at least %.2f similar
+(match.merge_cosine, both of a story kind), or with a page and another
+sighting at least %.2f similar (match.page_merge_cosine). Each connected
+group folds into its oldest event, whose ID survives and whose unconfirmed
+expiry restarts at the youngest's start; the others are published closed,
+with merged_into. The changes are published.
 
 State is in memory only. Every start reads the last %s of both topics
 again (-replay, match.replay: open_window plus close_after, so a replay
@@ -52,7 +60,8 @@ committed. One copy runs at a time.
 Logs "event opened" (with the reason no_candidate or too_weak and the best
 candidates), "sighting matched" (a new cluster or page joining an event, with
 reason and candidates), "event confirmed", "event fading", "event closed",
-"event expired unconfirmed". The "stats" line every minute counts sightings,
+"event expired unconfirmed", "events merged" (the surviving event, the
+merged ones and the pairs that linked them). The "stats" line every minute counts sightings,
 decisions, open events and embedding calls. The API key comes from
 OPENAI_API_KEY.
 
@@ -79,7 +88,8 @@ func workMatch(args []string, cfg config.Config) error {
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, matchUsage, bus.TopicClusters, bus.TopicSpikes, bus.TopicEvents, cfg.Embed.Model,
-			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine, cfg.Match.Replay.D())
+			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine, mc.MergeCosine, mc.PageMergeCosine,
+			cfg.Match.Replay.D())
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, matchExamples)
 	}
@@ -289,8 +299,8 @@ type matchRun struct {
 }
 
 type matchStats struct {
-	sightings, untitled, unsummarized, opened, joined, held, published, bad int
-	embedCalls, embedTokens, embedFailed                                    int
+	sightings, untitled, unsummarized, opened, joined, held, merged, published, bad int
+	embedCalls, embedTokens, embedFailed                                            int
 }
 
 // handle turns one message into a sighting and places it.
@@ -344,7 +354,7 @@ func (r *matchRun) pageVector(ctx context.Context, sp bus.Spike) []float32 {
 }
 
 // advance moves the clock to t and, at every minute boundary it passes,
-// applies the event timeouts.
+// applies the event timeouts and merges the events that are one story.
 func (r *matchRun) advance(t time.Time) error {
 	if !t.After(r.clock) {
 		return nil
@@ -361,6 +371,18 @@ func (r *matchRun) advance(t time.Time) error {
 		r.logChange(u.Event, u.Change)
 		if err := r.changed(u.Event, u.Change); err != nil {
 			return err
+		}
+	}
+	for _, m := range r.w.Merge(r.clock) {
+		r.st.merged += len(m.From)
+		r.logMerge(m)
+		if err := r.changed(m.Into, m.Change); err != nil {
+			return err
+		}
+		for _, o := range m.From {
+			if err := r.changed(o, event.ChangeMerged); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -467,13 +489,36 @@ func (r *matchRun) logChange(e *event.Event, ch event.Change) {
 		"change", string(ch), "families", e.Families(), "sightings", len(e.Sightings))
 }
 
+// logMerge logs one merged group, at Info once live.
+func (r *matchRun) logMerge(m match.Merged) {
+	logf := r.log.Info
+	if !r.live {
+		logf = r.log.Debug
+	}
+	var from []map[string]any
+	for _, o := range m.From {
+		from = append(from, map[string]any{elog.Event: o.ID, elog.Title: o.Title, elog.State: o.State})
+	}
+	var links []map[string]any
+	for _, l := range m.Links {
+		links = append(links, map[string]any{"a": l.A.ID, "b": l.B.ID, "a_ref": l.ARef, "b_ref": l.BRef,
+			"cosine": round2(l.Cosine), elog.Reason: l.Reason})
+	}
+	logf(elog.MsgEventMerged, elog.Event, m.Into.ID, elog.Title, m.Into.Title, elog.State, m.Into.State,
+		"change", string(m.Change), "families", m.Into.Families(), "sightings", len(m.Into.Sightings),
+		"from", from, "links", links)
+	if m.Change == event.ChangeConfirmed || m.Change == event.ChangeRefreshed {
+		r.logChange(m.Into, m.Change)
+	}
+}
+
 func (r *matchRun) logStats() {
 	lag := ""
 	if !r.clock.IsZero() {
 		lag = time.Since(r.clock).Round(time.Second).String()
 	}
 	r.log.Info(elog.MsgStats, "sightings", r.st.sightings, "untitled", r.st.untitled, "unsummarized", r.st.unsummarized, "opened", r.st.opened,
-		"joined", r.st.joined, "held", r.st.held, "events", r.w.Len(), "published", r.st.published,
+		"joined", r.st.joined, "held", r.st.held, "merged", r.st.merged, "events", r.w.Len(), "published", r.st.published,
 		"embed_calls", r.st.embedCalls, elog.Tokens, r.st.embedTokens, "embed_failed", r.st.embedFailed,
 		"bad", r.st.bad, "lag", lag, "live", r.live, elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = matchStats{}, time.Now()

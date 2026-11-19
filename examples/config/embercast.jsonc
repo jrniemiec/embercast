@@ -234,10 +234,16 @@
   // broadcast or discussion.
   "match": {
     // Candidates: open events within open_window this similar, or sharing a
-    // word. A page this similar that shares a word joins.
+    // word, that started at most open_window before the sighting (so a long
+    // story is one event per open_window). A page this similar that shares a
+    // word joins.
     "min_cosine": 0.5,
-    "join_cosine": 0.7,      // this similar, a cluster joins a candidate
-    "page_join_cosine": 0.6, // this similar, a page joins without a shared word
+    "join_cosine": 0.7,        // this similar, a cluster joins a candidate
+    "page_join_cosine": 0.6,   // this similar, a page joins without a shared word
+    // Every minute, open events that are one story merge into the oldest,
+    // whose ID survives; stricter than joining, as a whole event moves.
+    "merge_cosine": 0.75,      // two events with clusters this similar merge
+    "page_merge_cosine": 0.65, // two events with a page and another sighting this similar merge
     // Read again at every start to rebuild the open events: open_window plus
     // close_after, so every event still open is rebuilt.
     "replay": "18h0m0s",

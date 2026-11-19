@@ -78,8 +78,10 @@ func TestCandidatesOrder(t *testing.T) {
 func TestCandidatesTime(t *testing.T) {
 	w := NewWindow(DefaultConfig())
 	e := open(t, w, page("Crimean Bridge", t0, true), t0) // last seen t0+15m
-	near := cluster("a", []string{"Crimean Bridge"}, t0.Add(12*time.Hour+15*time.Minute), true)
-	far := cluster("b", []string{"Crimean Bridge"}, t0.Add(12*time.Hour+16*time.Minute), true)
+	// Within 12 h of its start; 15 min more is within 12 h of its last
+	// sighting, but the event is then older than open_window.
+	near := cluster("a", []string{"Crimean Bridge"}, t0.Add(12*time.Hour), true)
+	far := cluster("b", []string{"Crimean Bridge"}, t0.Add(12*time.Hour+time.Minute), true)
 	before := cluster("c", []string{"Crimean Bridge"}, t0.Add(-12*time.Hour-10*time.Minute), true) // ends t0-12h
 	if got := w.Candidates(near); len(got) != 1 || got[0].Event != e {
 		t.Errorf("12 h after: %v", got)

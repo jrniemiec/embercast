@@ -20,8 +20,9 @@ type Candidate struct {
 }
 
 // Candidates returns the open events that may be the same story as s, for
-// score.go to decide: those whose time span is within OpenWindow of s's and
-// that share a word with s or are at least MinCosine similar to it. Names
+// Decide: those whose time span is within OpenWindow of s's, that started
+// at most OpenWindow before s (see young), and that share a word with s or
+// are at least MinCosine similar to it. Names
 // alone miss most cross-source pairs, since a page title and a cluster's
 // entities rarely use the same words; the vectors find them. Same-family
 // events count: several clusters can be one story. The event already
@@ -32,7 +33,9 @@ type Candidate struct {
 // open an event the titled cluster could never move out of.
 func (w *Window) Candidates(s event.Sighting) []Candidate {
 	held := w.Holding(s)
-	near := func(e *event.Event) bool { return e != held && gap(s, e) <= w.cfg.Event.OpenWindow }
+	near := func(e *event.Event) bool {
+		return e != held && gap(s, e) <= w.cfg.Event.OpenWindow && young(e, s.FirstSeen, w.cfg.Event.OpenWindow)
+	}
 	byID := make(map[string]*Candidate)
 	for _, word := range Words(s) {
 		for _, e := range w.Sharing(word) {
@@ -96,6 +99,16 @@ func bestCosine(v []float32, e *event.Event) float64 {
 		}
 	}
 	return best
+}
+
+// young reports whether e started at most window before at. Without it a
+// confirmed event with an active sighting takes in the next story about
+// its subject without end: on 2026-11-17/18 The Game Awards nominations
+// event took in the next day's GTA VI reviews and ran 39 h. A sighting
+// after that opens a new event, so a long story becomes one event per
+// window.
+func young(e *event.Event, at time.Time, window time.Duration) bool {
+	return at.Sub(e.FirstSeen) <= window
 }
 
 // gap returns the time between s's span and e's, zero if they overlap.

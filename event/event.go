@@ -80,8 +80,10 @@ type Event struct {
 	ConfirmedAt time.Time  `json:"confirmed_at"` // when the second family first saw it; zero until confirmed
 	Sightings   []Sighting `json:"sightings"`
 	Rank        float64    `json:"rank"`
-	UpdatedAt   time.Time  `json:"updated_at"` // the time of the last change
-	ClosedAt    time.Time  `json:"closed_at"`  // zero until closed
+	UpdatedAt   time.Time  `json:"updated_at"`  // the time of the last change
+	ClosedAt    time.Time  `json:"closed_at"`   // zero until closed
+	WindowFrom  time.Time  `json:"window_from"` // where OpenWindow counts from, if later than FirstSeen: the younger event's start, after a merge
+	MergedInto  string     `json:"merged_into"` // closed by a merge: the event that holds its sightings now
 }
 
 // V is the current schema version of Event.
