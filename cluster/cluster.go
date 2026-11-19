@@ -46,7 +46,11 @@ type Sample struct {
 	URI    string
 	Author string
 	Text   string
+	Card   *bus.Card // its link card, or nil
 }
+
+// maxLinks is how many shared link cards a cluster publishes.
+const maxLinks = 3
 
 func newCluster(v bus.Vector, at time.Time, cfg Config) *Cluster {
 	h := sha256.Sum256([]byte(v.URI))
@@ -74,9 +78,9 @@ func (c *Cluster) add(v bus.Vector, at time.Time, cfg Config) {
 	if at.After(c.Last) {
 		c.Last = at
 	}
-	c.win.Add(at, v.Author)
+	c.win.Add(at, v.Author, v.Card)
 	if len(c.Samples) < cfg.Samples && !c.hasSample(v.Author) {
-		c.Samples = append(c.Samples, Sample{URI: v.URI, Author: v.Author, Text: v.Text})
+		c.Samples = append(c.Samples, Sample{URI: v.URI, Author: v.Author, Text: v.Text, Card: v.Card})
 	}
 }
 
@@ -98,3 +102,7 @@ func (c *Cluster) Posts() int { return c.win.Posts() }
 
 // Authors returns the distinct authors in the window.
 func (c *Cluster) Authors() int { return c.win.Authors() }
+
+// Links returns the link cards shared by the most authors in the window,
+// at most maxLinks.
+func (c *Cluster) Links() []bus.SharedLink { return c.win.Links(maxLinks) }

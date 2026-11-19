@@ -127,7 +127,7 @@ func (t *Tracker) Add(e bus.Edit, now time.Time) *Page {
 	if at.After(p.Last) {
 		p.Last = at
 	}
-	p.win.Add(at, e.User)
+	p.win.Add(at, e.User, nil)
 	if t.cfg.Samples > 0 {
 		if len(p.Samples) == t.cfg.Samples {
 			p.Samples = append(p.Samples[:0], p.Samples[1:]...)

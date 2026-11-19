@@ -142,9 +142,9 @@ func TestEvict(t *testing.T) {
 
 func TestWindowExpire(t *testing.T) {
 	w := NewWindow(5 * time.Minute)
-	w.Add(t0, "a")
-	w.Add(t0.Add(4*time.Minute), "b")
-	w.Add(t0.Add(6*time.Minute), "a")
+	w.Add(t0, "a", nil)
+	w.Add(t0.Add(4*time.Minute), "b", nil)
+	w.Add(t0.Add(6*time.Minute), "a", nil)
 	w.Expire(t0.Add(5 * time.Minute)) // drops the 12:00 bucket
 	if w.Posts() != 1 || w.Authors() != 1 {
 		t.Fatalf("posts %d, authors %d, want 1, 1", w.Posts(), w.Authors())
@@ -185,6 +185,45 @@ func TestParallelScanMatchesSequential(t *testing.T) {
 		want, ws := scan(s.live, q)
 		if got != want || gs != ws {
 			t.Fatalf("parallel %p %v, sequential %p %v", got, gs, want, ws)
+		}
+	}
+}
+
+// Links counts distinct authors per article, one URL however it is tagged,
+// and forgets a link once its posts leave the window.
+func TestWindowLinks(t *testing.T) {
+	w := NewWindow(5 * time.Minute)
+	art := func(u string) *bus.Card { return &bus.Card{URL: u, Title: "Quake hits Valparaiso"} }
+	w.Add(t0, "a", art("https://news.example/quake?utm_source=bsky"))
+	w.Add(t0.Add(time.Minute), "b", art("https://news.example/quake#top"))
+	w.Add(t0.Add(time.Minute), "b", art("https://news.example/quake")) // the same author again
+	w.Add(t0.Add(6*time.Minute), "c", art("https://other.example/x"))
+	w.Add(t0.Add(6*time.Minute), "d", nil)
+
+	got := w.Links(3)
+	if len(got) != 2 || got[0].Shares != 2 || got[0].Title != "Quake hits Valparaiso" || got[1].Shares != 1 {
+		t.Fatalf("links: %+v", got)
+	}
+	if got[0].URL != "https://news.example/quake?utm_source=bsky" {
+		t.Errorf("URL is the first card's: %q", got[0].URL)
+	}
+	if len(w.Links(1)) != 1 {
+		t.Error("Links(1) returned more than 1")
+	}
+	w.Expire(t0.Add(5 * time.Minute))
+	if got := w.Links(3); len(got) != 1 || got[0].URL != "https://other.example/x" {
+		t.Errorf("after expire: %+v", got)
+	}
+}
+
+func TestLinkKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://a.example/p?utm_source=x&utm_medium=y": "https://a.example/p",
+		"https://www.youtube.com/watch?v=1&utm_x=2#t":   "https://www.youtube.com/watch?v=1",
+		"https://a.example/p":                           "https://a.example/p",
+	} {
+		if got := linkKey(in); got != want {
+			t.Errorf("linkKey(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

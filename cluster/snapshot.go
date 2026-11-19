@@ -13,8 +13,9 @@ func Snapshot(u Update) bus.Cluster {
 	c := u.Cluster
 	samples := make([]string, len(c.Samples))
 	texts := make([]string, len(c.Samples))
+	cards := make([]*bus.Card, len(c.Samples))
 	for i, s := range c.Samples {
-		samples[i], texts[i] = s.URI, s.Text
+		samples[i], texts[i], cards[i] = s.URI, s.Text, s.Card
 	}
 	return bus.Cluster{
 		V:        bus.ClusterV,
@@ -32,6 +33,8 @@ func Snapshot(u Update) bus.Cluster {
 		Rising:   c.Rising,
 		Samples:  samples,
 		Texts:    texts,
+		Cards:    cards,
+		Links:    c.Links(),
 	}
 }
 

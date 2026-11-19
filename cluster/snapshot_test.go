@@ -56,3 +56,20 @@ func TestPublishStopsAtError(t *testing.T) {
 		t.Fatal("no error from a failing writer")
 	}
 }
+
+// A snapshot carries each sample's card, in order, and the shared links.
+func TestSnapshotCardsAndLinks(t *testing.T) {
+	s := NewSet(DefaultConfig())
+	card := &bus.Card{URL: "https://news.example/quake", Title: "Quake hits Valparaiso"}
+	a := bus.Vector{URI: "at://1", Author: "a", Text: "quake!", At: t0, Vector: []float32{1, 0}, Card: card}
+	b := bus.Vector{URI: "at://2", Author: "b", Text: "felt it", At: t0, Vector: []float32{1, 0}}
+	c, _ := assign(t, s, a, t0)
+	assign(t, s, b, t0)
+	m := Snapshot(Update{Cluster: c})
+	if len(m.Cards) != 2 || m.Cards[0] != card || m.Cards[1] != nil {
+		t.Errorf("cards: %v", m.Cards)
+	}
+	if len(m.Links) != 1 || m.Links[0].Shares != 1 || m.Links[0].Title != card.Title {
+		t.Errorf("links: %+v", m.Links)
+	}
+}

@@ -50,7 +50,9 @@ their baselines; it logs "replay caught up" when it reaches the live edge,
 and publishing starts. Offsets are never committed. One copy runs at a time.
 
 Each message carries up to %d example posts (cluster.samples): URIs in
-samples, their text in texts. Logs "cluster rising" with the same texts, and
+samples, their text in texts, their link cards in cards; and in links the
+3 link cards shared by the most distinct authors in the window (URL,
+title, description, shares; one URL without its fragment and utm_ tags). Logs "cluster rising" with the same texts, and
 "cluster ended"; the "stats" line every minute carries posts, live
 clusters, rising clusters and the time to add a post.
 
@@ -72,6 +74,7 @@ examples:
   embercast work cluster
   embercast work cluster -sink=stdout -replay 1h | jq -c '{id, posts, authors, burst, rising}'
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
+  make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
   jq -c 'select(.msg == "cluster titled") | {cluster, kind, title, reason}' local/logs/work-cluster.jsonl
 `
