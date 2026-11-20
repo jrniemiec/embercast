@@ -146,3 +146,11 @@ footer .snap { margin-left: auto; }
   .sg .sh .nums { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* ---------- hover tips ---------- */
+.qtip { position: fixed; z-index: 10; max-width: 260px; padding: 5px 8px; background: var(--row); border: 1px solid var(--line);
+  color: var(--text); font: 400 11px var(--mono); letter-spacing: 0; text-transform: none; pointer-events: none; }
+[data-qtip] { cursor: help; }
+a[data-qtip] { cursor: pointer; }
+.notips [data-qtip]:not(a) { cursor: inherit; }
+.filters .tips { margin-left: 10px; }

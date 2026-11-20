@@ -39,3 +39,39 @@ document.addEventListener("mouseout", ev => {
   const k = ev.target.closest(".pn")?.querySelector(".k");
   if (k && k.dataset.label) k.textContent = k.dataset.label;
 });
+
+// An element with data-qtip shows it in a small box by the pointer. One
+// box for the page, on document, so it survives strip and panel swaps.
+// The tips switch: on unless this browser turned them off.
+let tipsOn = true;
+try { tipsOn = localStorage.getItem("tips") !== "off"; } catch {}
+const showTips = () => {
+  document.documentElement.classList.toggle("notips", !tipsOn);
+  const b = document.querySelector("button.tips");
+  if (b) b.textContent = tipsOn ? "tips on" : "tips off";
+};
+document.addEventListener("DOMContentLoaded", showTips);
+document.addEventListener("click", ev => {
+  if (!ev.target.closest("button.tips")) return;
+  tipsOn = !tipsOn;
+  try { localStorage.setItem("tips", tipsOn ? "on" : "off"); } catch {}
+  qtip.hidden = true;
+  showTips();
+});
+
+const qtip = document.createElement("div");
+qtip.className = "qtip";
+qtip.hidden = true;
+document.addEventListener("DOMContentLoaded", () => document.body.append(qtip));
+document.addEventListener("mouseover", ev => {
+  const el = tipsOn && ev.target.closest("[data-qtip]");
+  qtip.hidden = !el;
+  if (el) qtip.textContent = el.dataset.qtip;
+});
+document.addEventListener("mousemove", ev => {
+  if (qtip.hidden) return;
+  const x = Math.min(ev.clientX + 12, innerWidth - qtip.offsetWidth - 8);
+  qtip.style.left = x + "px";
+  qtip.style.top = ev.clientY + 16 + "px";
+});
+document.addEventListener("mouseout", ev => { if (!ev.relatedTarget) qtip.hidden = true; });

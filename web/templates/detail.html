@@ -3,7 +3,7 @@
     <div>
       <h3>{{.Title}}</h3>
       {{if .Summary}}<p>{{.Summary}}</p>{{else}}<p style="color:var(--faint)">No summary yet.</p>{{end}}
-      {{if .Mixed}}<p style="color:var(--red)">The LLM found these sightings are about more than one story.</p>{{end}}
+      {{if .Mixed}}<p style="color:var(--red)" data-qtip="The LLM thinks these sightings cover different stories">The LLM found these sightings are about more than one story.</p>{{end}}
     </div>
     <div>{{.Spark}}</div>
   </div>
@@ -12,24 +12,24 @@
     {{if .Wiki}}
     <section class="sg w{{if not .Active}} off{{end}}">
       <div class="sh">Wikipedia {{if .URL}}<a href="{{.URL}}" target="_blank" rel="noopener"><span class="t">{{.Title}} ↗</span></a>{{else}}<span class="t">{{.Title}}</span>{{end}}
-        {{if not .Active}}<span class="ended">ended</span>{{end}}
-        <span class="nums">{{.Voices}} editors · {{.Size}} edits/h · burst {{.Burst}}</span></div>
+        {{if not .Active}}<span class="ended" data-qtip="No longer rising or spiking">ended</span>{{end}}
+        <span class="nums"><span data-qtip="Distinct accounts in the last hour">{{.Voices}} editors</span> · {{.Size}} edits/h · <span data-qtip="This sighting's burst score">burst {{.Burst}}</span></span></div>
       {{if .Desc}}<p>{{.Desc}}</p>{{end}}
       {{if .Edits}}<div class="sec">Newest edits</div>
-      <ul>{{range .Edits}}<li{{if .Hidden}} class="x"{{end}}><span class="m">{{.At}}</span>{{.User}} — {{if .Comment}}{{.Comment}}{{else}}<i>no comment</i>{{end}} <span class="bytes {{if .Neg}}neg{{else}}pos{{end}}">{{.Bytes}}</span></li>{{end}}</ul>{{end}}
+      <ul>{{range .Edits}}<li{{if .Hidden}} class="x"{{end}}><span class="m">{{.At}}</span>{{.User}} — {{if .Comment}}{{.Comment}}{{else}}<i>no comment</i>{{end}} <span class="bytes {{if .Neg}}neg{{else}}pos{{end}}" data-qtip="Bytes added or removed by the edit">{{.Bytes}}</span></li>{{end}}</ul>{{end}}
       {{if gt .More 0}}<button class="more" type="button">+{{.More}} more</button>{{end}}
     </section>
     {{else}}
     <section class="sg{{if not .Active}} off{{end}}">
       <div class="sh">Bluesky <span class="t">{{.Title}}</span>
-        {{if not .Active}}<span class="ended">ended</span>{{end}}
-        <span class="nums">{{.Voices}} authors · {{.Size}} posts/h · burst {{.Burst}}</span></div>
+        {{if not .Active}}<span class="ended" data-qtip="No longer rising or spiking">ended</span>{{end}}
+        <span class="nums"><span data-qtip="Distinct accounts in the last hour">{{.Voices}} authors</span> · {{.Size}} posts/h · <span data-qtip="This sighting's burst score">burst {{.Burst}}</span></span></div>
       {{if .Desc}}<p>{{.Desc}}</p>{{end}}
       {{if .Posts}}<div class="sec">Posts</div>
       <ul>{{range .Posts}}<li{{if .Hidden}} class="x"{{end}}>“{{.Text}}” <a href="{{.URL}}" target="_blank" rel="noopener">bsky.app ↗</a>{{if .CardURL}} · <a href="{{.CardURL}}" target="_blank" rel="noopener">{{.CardTitle}} ↗</a>{{end}}</li>{{end}}</ul>{{end}}
       {{if gt .More 0}}<button class="more" type="button">+{{.More}} more</button>{{end}}
       {{if .Links}}<div class="sec">Most shared links</div>
-      <div class="cards">{{range .Links}}<a class="card" href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Title}}</b><span>{{.Host}}{{if .Shares}} · shared by {{.Shares}}{{end}} ↗</span></a>{{end}}</div>{{end}}
+      <div class="cards">{{range .Links}}<a class="card" href="{{.URL}}" target="_blank" rel="noopener"><b>{{.Title}}</b><span>{{.Host}}{{if .Shares}} · <span data-qtip="Distinct authors who posted the link">shared by {{.Shares}}</span>{{end}} ↗</span></a>{{end}}</div>{{end}}
     </section>
     {{end}}
   {{end}}

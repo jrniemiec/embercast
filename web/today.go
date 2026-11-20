@@ -26,9 +26,14 @@ const (
 var storyKinds = map[string]bool{"news": true, "live_event": true, "broadcast": true, "discussion": true, "meme": true, "": true}
 
 // kindChips are the kind filters on the page, in order.
-var kindChips = []struct{ Kind, Label string }{
-	{KindStories, "stories"}, {"news", "news"}, {"live_event", "live"},
-	{"broadcast", "broadcast"}, {"discussion", "discussion"}, {"meme", "meme"}, {KindAll, "unfiltered"},
+var kindChips = []struct{ Kind, Label, Tip string }{
+	{KindStories, "stories", "All five kinds, plus Wikipedia-only events"},
+	{"news", "news", "Something happened or was reported"},
+	{"live_event", "live", "A game, match or ceremony happening now"},
+	{"broadcast", "broadcast", "Reactions to a TV, radio or stream as it airs"},
+	{"discussion", "discussion", "Opinion or debate, not tied to an event"},
+	{"meme", "meme", "A joke or phrase copied and shared"},
+	{KindAll, "unfiltered", "Every kind, spam and bots too"},
 }
 
 // filter is what a page shows: a view and a kind.

@@ -220,8 +220,8 @@ func (s *Server) pushStrip(now time.Time) {
 
 // chip is a filter link.
 type chip struct {
-	Label, URL string
-	On         bool
+	Label, URL, Tip string
+	On              bool
 }
 
 // pageView is the whole page.
@@ -257,11 +257,12 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	pv := pageView{Strip: st, Panels: s.live.panels(f, now), Rows: s.live.rows(f, now, lastVisit),
 		Since: clock(lastVisit, now), Closed: f.View == ViewClosed}
-	for _, v := range []struct{ View, Label string }{{ViewOpen, "open"}, {ViewClosed, "closed today"}} {
-		pv.Views = append(pv.Views, chip{v.Label, "/" + filter{v.View, f.Kind}.query(), v.View == f.View})
+	for _, v := range []struct{ View, Label, Tip string }{
+		{ViewOpen, "open", "Events in progress"}, {ViewClosed, "closed today", "Confirmed events that ended today"}} {
+		pv.Views = append(pv.Views, chip{v.Label, "/" + filter{v.View, f.Kind}.query(), v.Tip, v.View == f.View})
 	}
 	for _, k := range kindChips {
-		pv.Kinds = append(pv.Kinds, chip{k.Label, "/" + filter{f.View, k.Kind}.query(), k.Kind == f.Kind})
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/" + filter{f.View, k.Kind}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	for _, row := range pv.Rows {
 		if row.New {
