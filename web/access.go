@@ -9,12 +9,15 @@ import (
 )
 
 // logRequests logs one line per request once it is served: what was asked,
-// by whom, and how it went.
+// by whom, and how it went. Prometheus scrapes are left out.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
+		if r.URL.Path == "/metrics" {
+			return // a scrape every 15 s would drown the log
+		}
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
 			ip = r.RemoteAddr

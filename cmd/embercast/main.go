@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"github.com/jrniemiec/embercast/internal/elog"
 	"github.com/jrniemiec/embercast/internal/runlock"
 	"github.com/jrniemiec/embercast/internal/version"
+	"github.com/jrniemiec/embercast/metrics"
 )
 
 // buildVersion is set with -X at build time; see the Makefile.
@@ -143,6 +145,7 @@ func main() {
 		runDir   = flag.String("run-dir", def.Paths.RunDir, "directory for lock, cursor and state files (paths.run_dir)")
 		logLevel = flag.String("log-level", def.Log.Level, "trace|debug|info|warn|error (log.level)")
 		verbose  = flag.Bool("v", false, "also write every level to stderr")
+		metAddr  = flag.String("metrics-addr", "", "where /metrics is served, e.g. :9199 (default: metrics.ports for this process)")
 	)
 	flag.Usage = func() {
 		fmt.Fprint(os.Stderr, usage)
@@ -246,6 +249,7 @@ func main() {
 	}
 
 	elog.Info(elog.MsgStarted, elog.Path, path, elog.LevelKey, elog.LevelName(lvl))
+	startMetrics(args, component, cfg.Metrics.Ports, *metAddr)
 	if cfgFrom == "" {
 		elog.Info(elog.MsgConfigLoaded, elog.Path, "none")
 	} else {
@@ -343,6 +347,33 @@ func wantsHelp(args []string) bool {
 		}
 	}
 	return false
+}
+
+// startMetrics serves /metrics for a long-running process: on -metrics-addr
+// if given, else on its metrics.ports entry. web mounts the handlers on its
+// own server. A process without a port, or whose port is taken, runs on
+// without metrics: a missing dashboard line is better than a stopped worker.
+func startMetrics(args []string, component string, ports map[string]int, addr string) {
+	switch args[0] {
+	case "read", "work", "watch", "web":
+	default:
+		return // one-shot commands: topics, eval, ...
+	}
+	metrics.Init(component, version.String(buildVersion))
+	if args[0] == "web" {
+		return
+	}
+	if addr == "" {
+		p, ok := ports[component]
+		if !ok {
+			elog.Warn(elog.MsgMetricsOff, elog.Reason, "no metrics.ports entry for "+component)
+			return
+		}
+		addr = fmt.Sprintf(":%d", p)
+	}
+	if err := metrics.Serve(context.Background(), addr); err != nil {
+		elog.Error(elog.MsgMetricsFailed, elog.Err, err.Error())
+	}
 }
 
 // componentName is the process's name: the command words before the first

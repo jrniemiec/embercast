@@ -56,6 +56,7 @@ type Config struct {
 	Event     Event     `json:"event"`
 	Match     Match     `json:"match"`
 	Web       Web       `json:"web"`
+	Metrics   Metrics   `json:"metrics"`
 }
 
 // Event configures the event state machine; it maps onto event.Config.
@@ -101,6 +102,14 @@ type Web struct {
 // Config returns the web settings w describes.
 func (w Web) Config() web.Config {
 	return web.Config{Addr: w.Addr, SeriesWindow: w.SeriesWindow.D(), StripEvery: w.StripEvery.D()}
+}
+
+// Metrics configures each process's /metrics port.
+type Metrics struct {
+	// Ports maps a process name, the command words before any flag as the
+	// log file is named, to its /metrics port. web serves /metrics on
+	// web.addr instead; -metrics-addr overrides for one run.
+	Ports map[string]int `json:"ports"`
 }
 
 // Watch configures embercast watch.
@@ -472,6 +481,12 @@ func Default() Config {
 			SeriesWindow: Duration(web.DefaultSeriesWindow),
 			StripEvery:   Duration(web.DefaultStripEvery),
 		},
+		Metrics: Metrics{Ports: map[string]int{
+			"read bsky": 9101, "read wiki": 9102,
+			"work embed": 9103, "work cluster": 9104, "work wikiwatch": 9105, "work match": 9106,
+			"work archive": 9107, "work archive llm.calls": 9108, "work archive wiki.edits": 9109,
+			"watch": 9110,
+		}},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -720,6 +735,16 @@ func (c Config) Validate() error {
 	}
 	if err := c.Web.Config().Validate(); err != nil {
 		bad("web", "%v", err)
+	}
+	byPort := map[int]string{}
+	for name, p := range c.Metrics.Ports {
+		if p < 1 || p > 65535 {
+			bad("metrics.ports", "%q: %d is not a port", name, p)
+		}
+		if other, ok := byPort[p]; ok {
+			bad("metrics.ports", "%q and %q share port %d", min(name, other), max(name, other), p)
+		}
+		byPort[p] = name
 	}
 	if c.Watch.ReconnectBurst < 1 {
 		bad("watch.reconnect_burst", "%d is below 1", c.Watch.ReconnectBurst)

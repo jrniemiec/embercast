@@ -19,6 +19,7 @@ import (
 
 	"github.com/jrniemiec/embercast/event"
 	"github.com/jrniemiec/embercast/internal/elog"
+	"github.com/jrniemiec/embercast/metrics"
 )
 
 // Defaults for Config.
@@ -134,6 +135,7 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /updates", s.updates)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	metrics.Mount(mux)
 
 	// Requests share ctx, so open SSE streams end when it does; no write
 	// timeout, since an SSE response never finishes.

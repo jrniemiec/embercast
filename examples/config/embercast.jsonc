@@ -261,4 +261,24 @@
     "series_window": "6h0m0s",  // how far back the sparklines go; read again at every start
     "strip_every": "5s",        // how often the top strip and panels are pushed to open pages
   },
+
+  // Each long-running process serves /metrics (OpenMetrics) and /debug/level
+  // on its port, for Prometheus to scrape; deploy/prometheus/prometheus.yml
+  // lists the same ports. Keys are the command words before any flag, as the
+  // log file is named. web serves /metrics on web.addr; -metrics-addr
+  // overrides for one run; a process with no entry runs without metrics.
+  "metrics": {
+    "ports": {
+      "read bsky": 9101,
+      "read wiki": 9102,
+      "work embed": 9103,
+      "work cluster": 9104,
+      "work wikiwatch": 9105,
+      "work match": 9106,
+      "work archive": 9107,             // bsky.posts
+      "work archive llm.calls": 9108,
+      "work archive wiki.edits": 9109,
+      "watch": 9110,
+    },
+  },
 }

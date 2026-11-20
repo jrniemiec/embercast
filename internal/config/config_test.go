@@ -84,11 +84,12 @@ func TestValidateReportsEveryError(t *testing.T) {
 	c.Kafka.Brokers = nil
 	c.Bsky.URLs = []string{"https://example.com"}
 	c.Bsky.MaxRetry = Duration(time.Millisecond)
+	c.Metrics.Ports = map[string]int{"read bsky": 9101, "read wiki": 9101}
 	err := c.Validate()
 	if err == nil {
 		t.Fatal("Validate = nil")
 	}
-	for _, key := range []string{"log.level", "kafka.brokers", "bsky.urls", "bsky.max_retry"} {
+	for _, key := range []string{"log.level", "kafka.brokers", "bsky.urls", "bsky.max_retry", "metrics.ports"} {
 		if !strings.Contains(err.Error(), key) {
 			t.Errorf("Validate error %q does not mention %s", err, key)
 		}

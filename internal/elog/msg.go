@@ -17,6 +17,11 @@ const (
 	MsgLevelChanged = "log level changed"
 	MsgStats        = "stats" // the 60-second line each worker writes
 
+	// Metrics.
+	MsgMetricsServing = "metrics serving" // carries addr
+	MsgMetricsOff     = "metrics off"     // no port for this process; carries reason
+	MsgMetricsFailed  = "metrics failed"  // the /metrics server stopped or could not listen
+
 	// Sources. MsgResumed carries Gap: how much time the reader was away,
 	// which is the number that decides whether data was lost (SPEC section 8).
 	MsgConnected    = "source connected"
