@@ -83,6 +83,7 @@ const (
 	MsgPageDisconnected = "page disconnected" //
 	MsgPageDropped      = "page dropped"      // its SSE queue was full; the browser reconnects
 	MsgRenderFailed     = "render failed"     // carries template
+	MsgRequestServed    = "request served"    // one per HTTP request; an SSE stream's when it closes
 
 	// Archive and evals.
 	MsgFileWritten   = "archive file written"
@@ -141,4 +142,13 @@ const (
 	Cost    = "cost"
 	Path    = "path" // a file the process wrote
 	Records = "records"
+
+	// Web requests.
+	Method    = "method"
+	URL       = "url"    // path and query, as requested
+	Status    = "status" // HTTP status code
+	Bytes     = "bytes"  // response body size
+	Remote    = "remote" // client IP
+	UserAgent = "user_agent"
+	Referer   = "referer"
 )

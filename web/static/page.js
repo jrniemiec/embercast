@@ -24,3 +24,18 @@ document.addEventListener("htmx:sseOpen", () => {
   if (connected) location.reload();
   connected = true;
 });
+
+// Pointing at a bar with data-tip shows its text in the panel's label;
+// leaving it puts the label back. On document, so it survives panel swaps.
+document.addEventListener("mouseover", ev => {
+  const bar = ev.target.closest("[data-tip]");
+  const k = ev.target.closest(".pn")?.querySelector(".k");
+  if (!k) return;
+  k.dataset.label ??= k.textContent;
+  k.textContent = bar ? bar.dataset.tip : k.dataset.label;
+});
+document.addEventListener("mouseout", ev => {
+  if (ev.relatedTarget?.closest?.(".pn") === ev.target.closest(".pn")) return;
+  const k = ev.target.closest(".pn")?.querySelector(".k");
+  if (k && k.dataset.label) k.textContent = k.dataset.label;
+});

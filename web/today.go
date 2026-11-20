@@ -333,7 +333,10 @@ func (l *Live) panels(f filter, now time.Time) panelsView {
 			fill = "#ffb000"
 		}
 		ht := float64(n) / float64(top) * 24
-		fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`, float64(i)*w+1, 26-ht, max(w-2, 1), ht, fill)
+		// The transparent full-height rect makes an empty hour hoverable too;
+		// page.js shows data-tip in the panel's label.
+		fmt.Fprintf(&b, `<g data-tip="%02d:00–%02d:00 · %d new"><rect x="%.1f" y="0" width="%.1f" height="26" fill="transparent"/><rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/></g>`,
+			i, i+1, n, float64(i)*w, w, float64(i)*w+1, 26-ht, max(w-2, 1), ht, fill)
 	}
 	p.Rate = template.HTML(b.String()) // built from numbers only
 	return p

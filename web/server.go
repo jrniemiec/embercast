@@ -67,6 +67,7 @@ type subscriber struct {
 	f         filter
 	lastVisit time.Time
 	ch        chan []byte // SSE messages; closed when the page is dropped
+	panels    []byte      // the panels last sent; only pushStrip touches it
 }
 
 // Server is the page's HTTP server and SSE hub.
@@ -136,7 +137,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	// Requests share ctx, so open SSE streams end when it does; no write
 	// timeout, since an SSE response never finishes.
-	hs := &http.Server{Addr: s.cfg.Addr, Handler: mux, ReadHeaderTimeout: 10 * time.Second,
+	hs := &http.Server{Addr: s.cfg.Addr, Handler: s.logRequests(mux), ReadHeaderTimeout: 10 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	ln, err := net.Listen("tcp", s.cfg.Addr)
 	if err != nil {
@@ -187,7 +188,8 @@ func (s *Server) tickStrip(now time.Time) {
 	s.strip, s.lastPosts, s.lastEdits, s.lastAt = st, posts, edits, now
 }
 
-// pushStrip sends the strip and each page's panels.
+// pushStrip sends the strip, and each page's panels when they changed:
+// replacing them every tick would drop a bar's hover text.
 func (s *Server) pushStrip(now time.Time) {
 	subs := s.subscribers()
 	if len(subs) == 0 {
@@ -207,7 +209,12 @@ func (s *Server) pushStrip(now time.Time) {
 			s.log.Error(elog.MsgRenderFailed, "template", "panels", elog.Err, err.Error())
 			return
 		}
-		s.send(sub, append(sse("strip", strip), sse("panels", panels)...))
+		msg := sse("strip", strip)
+		if !bytes.Equal(panels, sub.panels) {
+			sub.panels = panels
+			msg = append(msg, sse("panels", panels)...)
+		}
+		s.send(sub, msg)
 	}
 }
 
