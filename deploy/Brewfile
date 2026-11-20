@@ -1,4 +1,5 @@
 brew "kafka"
 brew "prometheus"
 brew "grafana"
+brew "node_exporter" # machine CPU, memory, disk for Prometheus
 brew "duckdb"

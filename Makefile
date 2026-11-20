@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -30,13 +30,13 @@ vet:
 install-services:
 	brew bundle install --no-upgrade --file=./deploy/Brewfile
 up-services:
-	brew services start kafka prometheus grafana
+	brew services start kafka prometheus grafana node_exporter
 
 down-services:
-	brew services stop grafana prometheus kafka
+	brew services stop node_exporter grafana prometheus kafka
 
 ps-services:
-	@brew services list | grep -E 'kafka|prometheus|grafana' || true
+	@brew services list | grep -E 'kafka|prometheus|grafana|node_exporter' || true
 
 # Point the brew Prometheus at deploy/prometheus/prometheus.yml and restart it.
 # Run once after install-services, and again after moving the repo.
@@ -46,6 +46,13 @@ prometheus-config:
 	@[ -f $(PROM_ARGS).orig ] || cp $(PROM_ARGS) $(PROM_ARGS).orig
 	sed -i '' 's|^--config.file .*|--config.file $(CURDIR)/deploy/prometheus/prometheus.yml|' $(PROM_ARGS)
 	brew services restart prometheus
+
+# Have the brew node_exporter listen on localhost only (it listens on every
+# interface by default) and restart it. Run once after install-services.
+NODE_ARGS ?= $(shell brew --prefix)/etc/node_exporter.args
+node-exporter-config:
+	echo '--web.listen-address=127.0.0.1:9100' > $(NODE_ARGS)
+	brew services restart node_exporter
 
 # The 11 long-running processes, in the background (deploy/procs.sh):
 # make start, make stop P=match, make restart P=match, make status.

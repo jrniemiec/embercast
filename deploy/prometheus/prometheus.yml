@@ -27,6 +27,12 @@ scrape_configs:
           - localhost:9110 # watch
           - localhost:8080 # web, on web.addr
 
+  # The machine: CPU, memory, load, disk, network (brew node_exporter, set
+  # up by make node-exporter-config).
+  - job_name: node
+    static_configs:
+      - targets: [localhost:9100]
+
   - job_name: prometheus
     static_configs:
       - targets: [localhost:9090]
