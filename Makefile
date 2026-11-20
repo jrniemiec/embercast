@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config targets ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -46,6 +46,13 @@ prometheus-config:
 	@[ -f $(PROM_ARGS).orig ] || cp $(PROM_ARGS) $(PROM_ARGS).orig
 	sed -i '' 's|^--config.file .*|--config.file $(CURDIR)/deploy/prometheus/prometheus.yml|' $(PROM_ARGS)
 	brew services restart prometheus
+
+# The 11 long-running processes, in the background (deploy/procs.sh):
+# make start, make stop P=match, make restart P=match, make status.
+# restart copies bin/embercast over the process's binary: make build first.
+P ?=
+start stop kill restart status:
+	@deploy/procs.sh $@ $(P)
 
 # Every scrape target and whether it is up.
 targets:
