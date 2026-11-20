@@ -107,8 +107,10 @@ func (p *Producer) Close() error {
 // final.
 func (p *Producer) delivered(r *kgo.Record, err error) {
 	if err == nil {
+		producedTotal.WithLabelValues(p.topic).Inc()
 		return
 	}
+	produceErrorsTotal.WithLabelValues(p.topic).Inc()
 	if badRecord(err) {
 		elog.Warn(elog.MsgPublishErr, elog.Topic, p.topic, elog.Key, string(r.Key),
 			"bytes", len(r.Value), elog.Reason, "dropped", elog.Err, err)
