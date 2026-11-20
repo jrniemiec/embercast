@@ -1,0 +1,12 @@
+{{define "row"}}<tr class="ev{{if .New}} new{{end}}" data-id="{{.ID}}" sse-swap="row-{{.ID}}" hx-swap="outerHTML">
+  <td class="seen">{{.FirstSeen}} {{.FirstSrc}}</td>
+  <td class="title">{{.Title}}{{if .Entities}}<span class="ents">{{.Entities}}</span>{{end}}</td>
+  <td class="wp hide-m">{{if .Wiki}}{{if .WikiURL}}<a href="{{.WikiURL}}" target="_blank" rel="noopener">{{.Wiki}}</a>{{else}}{{.Wiki}}{{end}}<span class="since">from {{.WikiSince}}</span>{{end}}</td>
+  <td class="hide-m">{{.Category}}</td><td class="hide-m">{{.Kind}}</td>
+  <td class="src"><span class="b{{if not .BActive}} off{{end}}">{{if .HasB}}B{{else}}·{{end}}</span><span class="w{{if not .WActive}} off{{end}}">{{if .HasW}}W{{else}}·{{end}}</span></td>
+  <td>{{.Spark}}</td>
+  <td class="r burst{{if .BurstHi}} hi{{end}}">{{.Burst}}</td>
+  <td class="r">{{if .Posts}}{{.Posts}}{{else}}<span class="none">—</span>{{end}}</td>
+  <td class="r hide-m">{{if .Edits}}{{.Edits}}{{else}}<span class="none">—</span>{{end}}</td>
+  <td class="r hide-m">{{.Updated}}</td>
+</tr>{{end}}

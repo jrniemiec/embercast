@@ -1,0 +1,9 @@
+{{define "strip"}}<div class="brand">embercast<span class="live">live</span></div>
+<div class="ticker">
+  <span>BSKY <b>{{.PostsPerSec}}</b>/s</span>
+  <span>WIKI <b>{{.EditsPerSec}}</b>/s</span>
+  <span>RISING CLUSTERS <b>{{.Rising}}</b></span>
+  <span>LLM TODAY <b>{{.Cost}}</b></span>
+  <span>LAG <b class="{{if .LagHigh}}down{{else}}up{{end}}">{{.Lag}}</b></span>
+</div>
+<div class="clock">{{.Clock}}</div>{{end}}

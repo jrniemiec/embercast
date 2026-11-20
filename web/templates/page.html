@@ -1,0 +1,43 @@
+{{define "page"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>embercast · today</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js"></script>
+<script src="/static/sse.js"></script>
+<script src="/static/page.js" defer></script>
+</head>
+<body hx-ext="sse" sse-connect="{{.SSE}}">
+<div class="wrap">
+  <div class="top" sse-swap="strip">{{template "strip" .Strip}}</div>
+  <div class="panels" sse-swap="panels">{{template "panels" .Panels}}</div>
+
+  <div class="filters">
+    {{range .Views}}<a class="v{{if .On}} on{{end}}" href="{{.URL}}">{{.Label}}</a>
+    {{end}}<span class="gap"></span>
+    {{range .Kinds}}<a class="f{{if .On}} on{{end}}" href="{{.URL}}">{{.Label}}</a>
+    {{end}}<span class="since"><b>{{.NewCount}}</b> new since {{.Since}}</span>
+  </div>
+
+  <table>
+    <thead><tr>
+      <th>First seen</th><th>Event</th><th class="hide-m">Wikipedia</th><th class="hide-m">Category</th><th class="hide-m">Kind</th>
+      <th>Sources</th><th>Last 6 h</th><th class="r">Burst</th><th class="r">Posts/h</th><th class="r hide-m">Edits/h</th>
+      <th class="r hide-m">{{if .Closed}}Closed{{else}}Updated{{end}}</th>
+    </tr></thead>
+    <tbody sse-swap="new" hx-swap="afterbegin">{{range .Rows}}{{template "row" .}}{{end}}</tbody>
+  </table>
+  {{if not .Rows}}<p class="empty">No events{{if .Closed}} closed today{{end}}.</p>{{end}}
+
+  <footer>
+    <span><span style="color:var(--social)">■</span> Bluesky burst score</span>
+    <span><span style="color:var(--wiki)">|</span> Wikipedia edits</span>
+    <span>click a row to expand, again to close</span>
+  </footer>
+</div>
+</body>
+</html>{{end}}

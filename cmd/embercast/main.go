@@ -66,6 +66,12 @@ commands:
                 in memory; every start replays the last 18 h of both topics.
                 One copy runs at a time.
                 embercast work match -h for its flags.
+  web           Serve the Today page (web.addr, default :8080): every open
+                event as a table row, newest first, updated live over
+                server-sent events; click a row for its posts, links and
+                Wikipedia edits. Reads events, bsky.clusters, wiki.edits,
+                llm.calls and bsky.posts. One copy runs at a time.
+                embercast web -h for its flags.
   watch         Follow every log and show a macOS notification on errors,
                 lost stream data, the LLM budget, reconnect storms and
                 workers gone silent. embercast watch -h for its flags.
@@ -80,7 +86,7 @@ commands:
   help [<command>]
                 Show this help, or a command's.
 
-Planned, not implemented yet: read gdelt, web, eval, digest.
+Planned, not implemented yet: read gdelt, eval, digest.
 
 Output: data goes to stdout or to files; the log goes to the log file only,
 and also to stderr with -v. So "| jq" sees posts (with -sink=stdout), and
@@ -387,7 +393,9 @@ func run(cmd string, args []string, cfg config.Config) error {
 		return work(args, cfg)
 	case "watch":
 		return runWatch(args, cfg)
-	case "web", "eval", "digest":
+	case "web":
+		return runWeb(args, cfg)
+	case "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:
 		flag.Usage()

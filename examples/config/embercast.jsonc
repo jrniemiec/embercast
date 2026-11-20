@@ -254,4 +254,11 @@
     "summary_after": 3,
     "summary_every": "10m0s",
   },
+
+  // embercast web: the Today page.
+  "web": {
+    "addr": ":8080",            // where the page is served
+    "series_window": "6h0m0s",  // how far back the sparklines go; read again at every start
+    "strip_every": "5s",        // how often the top strip and panels are pushed to open pages
+  },
 }

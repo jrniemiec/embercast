@@ -1,0 +1,362 @@
+package web
+
+import (
+	"cmp"
+	"fmt"
+	"html/template"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jrniemiec/embercast/event"
+)
+
+// Views and kind filters.
+const (
+	ViewOpen   = "open"
+	ViewClosed = "closed" // confirmed events closed today
+
+	KindStories = ""           // the default: storyKinds
+	KindAll     = "unfiltered" // every kind, spam and bots too
+)
+
+// storyKinds are shown by default. "" is an event with no social sighting:
+// Wikipedia pages only.
+var storyKinds = map[string]bool{"news": true, "live_event": true, "broadcast": true, "discussion": true, "meme": true, "": true}
+
+// kindChips are the kind filters on the page, in order.
+var kindChips = []struct{ Kind, Label string }{
+	{KindStories, "stories"}, {"news", "news"}, {"live_event", "live"},
+	{"broadcast", "broadcast"}, {"discussion", "discussion"}, {"meme", "meme"}, {KindAll, "unfiltered"},
+}
+
+// filter is what a page shows: a view and a kind.
+type filter struct {
+	View, Kind string
+}
+
+// filterFrom reads a filter from a request's query, defaulting bad values.
+func filterFrom(q url.Values) filter {
+	f := filter{View: q.Get("view"), Kind: q.Get("kind")}
+	if f.View != ViewClosed {
+		f.View = ViewOpen
+	}
+	return f
+}
+
+// query renders f as a query string, leaving out defaults.
+func (f filter) query() string {
+	v := url.Values{}
+	if f.View != ViewOpen {
+		v.Set("view", f.View)
+	}
+	if f.Kind != KindStories {
+		v.Set("kind", f.Kind)
+	}
+	if len(v) == 0 {
+		return ""
+	}
+	return "?" + v.Encode()
+}
+
+// kindOK reports whether e's kind passes f.
+func (f filter) kindOK(e *event.Event) bool {
+	switch f.Kind {
+	case KindAll:
+		return true
+	case KindStories:
+		return storyKinds[e.Kind]
+	}
+	return e.Kind == f.Kind
+}
+
+// match reports whether f shows e.
+func (f filter) match(e *event.Event, day time.Time) bool {
+	if e == nil || !f.kindOK(e) {
+		return false
+	}
+	if f.View == ViewClosed {
+		return closedToday(e, day)
+	}
+	return open(e)
+}
+
+// rowView is one table row.
+type rowView struct {
+	ID, Title, Entities, Category, Kind string
+	FirstSeen, FirstSrc                 string
+	Wiki, WikiURL, WikiSince            string // the first Wikipedia page and when it started spiking; empty if none
+	HasB, BActive, HasW, WActive        bool
+	Spark                               template.HTML
+	Burst                               string
+	BurstHi                             bool
+	Posts, Edits                        string // "" when the event has no such sighting
+	Updated                             string // "3m ago", or "closed 12:55"
+	New                                 bool
+}
+
+// clock formats t as local HH:MM, with the date when it is not today's.
+func clock(t, now time.Time) string {
+	t, now = t.Local(), now.Local() // event times decode in UTC
+	if midnight(t).Equal(midnight(now)) {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
+}
+
+// comma formats n with thousands separators.
+func comma(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// row builds e's row. Call it with l.mu held.
+func (l *Live) row(e *event.Event, now, lastVisit time.Time) rowView {
+	r := rowView{ID: e.ID, Title: e.Title, Category: e.Category, Kind: e.Kind,
+		FirstSeen: clock(e.FirstSeen, now), FirstSrc: "B", Burst: "0.0"}
+	if e.FirstSource == "wiki" {
+		r.FirstSrc = "W"
+	}
+	ents := e.Entities
+	if len(ents) > 5 {
+		ents = ents[:5]
+	}
+	r.Entities = strings.Join(ents, " · ")
+	var firstWiki time.Time
+	burst, posts, edits := 0.0, 0, 0
+	for _, s := range e.Sightings {
+		if s.Source == "wiki" && (r.Wiki == "" || s.FirstSeen.Before(firstWiki)) {
+			r.Wiki, r.WikiURL, firstWiki = s.Title, s.URL, s.FirstSeen
+		}
+		burst = max(burst, s.Burst)
+		switch s.Source {
+		case "bsky":
+			r.HasB, r.BActive, posts = true, r.BActive || s.Active, posts+s.Size
+		case "wiki":
+			r.HasW, r.WActive, edits = true, r.WActive || s.Active, edits+s.Size
+		}
+	}
+	if r.Wiki != "" {
+		r.WikiSince = clock(firstWiki, now)
+	}
+	r.Burst, r.BurstHi = fmt.Sprintf("%.1f", burst), burst > 12
+	if r.HasB {
+		r.Posts = comma(posts)
+	}
+	if r.HasW {
+		r.Edits = comma(edits)
+	}
+	if open(e) {
+		r.Updated = fmt.Sprintf("%dm ago", int(now.Sub(e.UpdatedAt).Minutes()))
+	} else {
+		r.Updated = "closed " + clock(e.ClosedAt, now)
+	}
+	r.New = e.FirstSeen.After(lastVisit)
+	r.Spark = l.sparkFor(e, now).svg(150, 22, false)
+	return r
+}
+
+// rowOf builds e's row.
+func (l *Live) rowOf(e *event.Event, now, lastVisit time.Time) rowView {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.row(e, now, lastVisit)
+}
+
+// today returns the local midnight the day's numbers count from.
+func (l *Live) today() time.Time {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.day
+}
+
+// rows builds the rows f shows, newest first: by first seen when open, by
+// close when closed.
+func (l *Live) rows(f filter, now, lastVisit time.Time) []rowView {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var es []*event.Event
+	for _, e := range l.events {
+		if f.match(e, l.day) {
+			es = append(es, e)
+		}
+	}
+	slices.SortFunc(es, func(a, b *event.Event) int {
+		if f.View == ViewClosed {
+			return cmp.Or(b.ClosedAt.Compare(a.ClosedAt), cmp.Compare(a.ID, b.ID))
+		}
+		return cmp.Or(b.FirstSeen.Compare(a.FirstSeen), cmp.Compare(a.ID, b.ID))
+	})
+	out := make([]rowView, len(es))
+	for i, e := range es {
+		out[i] = l.row(e, now, lastVisit)
+	}
+	return out
+}
+
+// detailView is a row's expanded space.
+type detailView struct {
+	ID, Title, Summary string
+	Mixed              bool
+	Spark              template.HTML
+	Sightings          []sightingView
+}
+
+type sightingView struct {
+	Wiki             bool
+	Title, URL, Desc string
+	Active           bool
+	Voices, Size     string
+	Burst            string
+	Posts            []postView
+	Links            []linkView
+	Edits            []editView
+	More             int // items past shown in the longer of posts and edits
+}
+
+type postView struct {
+	Text, URL, CardURL, CardTitle string
+	Hidden                        bool
+}
+
+type linkView struct {
+	URL, Title, Host string
+	Shares           int
+}
+
+type editView struct {
+	At, User, Comment, Bytes string
+	Neg, Hidden              bool
+}
+
+// shown is how many posts and edits a sighting shows before "+N more".
+const shown = 3
+
+// host returns u's host name without "www.".
+func host(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(p.Hostname(), "www.")
+}
+
+// detail builds the expanded space of the event id, false if not held.
+func (l *Live) detail(id string, now time.Time) (detailView, bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	e := l.events[id]
+	if e == nil {
+		return detailView{}, false
+	}
+	d := detailView{ID: e.ID, Title: e.Title, Summary: e.Summary, Mixed: e.Mixed, Spark: l.sparkFor(e, now).svg(600, 90, true)}
+	for _, s := range e.Sightings {
+		sv := sightingView{Wiki: s.Source == "wiki", Title: s.Title, URL: s.URL, Desc: s.Description, Active: s.Active,
+			Voices: comma(s.Voices), Size: comma(s.Size), Burst: fmt.Sprintf("%.1f", s.Burst)}
+		for i, p := range s.Posts {
+			pv := postView{Text: p.Text, URL: p.URL, Hidden: i >= shown}
+			if p.Card != nil {
+				pv.CardURL, pv.CardTitle = p.Card.URL, cmp.Or(p.Card.Title, host(p.Card.URL))
+			}
+			sv.Posts = append(sv.Posts, pv)
+		}
+		for _, k := range s.Links {
+			sv.Links = append(sv.Links, linkView{URL: k.URL, Title: cmp.Or(k.Title, k.URL), Host: host(k.URL), Shares: k.Shares})
+		}
+		for i, ed := range s.Edits {
+			b := fmt.Sprint(ed.Bytes)
+			if ed.Bytes > 0 {
+				b = "+" + b
+			}
+			sv.Edits = append(sv.Edits, editView{At: clock(ed.At, now), User: ed.User, Comment: ed.Comment, Bytes: b, Neg: ed.Bytes < 0, Hidden: i >= shown})
+		}
+		sv.More = max(len(s.Posts), len(s.Edits)) - shown
+		d.Sightings = append(d.Sightings, sv)
+	}
+	return d, true
+}
+
+// panelsView is the four panels under the strip.
+type panelsView struct {
+	Open, NewHour, WithWiki int
+	Rate                    template.HTML // events opened per hour today
+}
+
+// newWithin is how recent a "new" event in the panels is.
+const newWithin = time.Hour
+
+// panels builds the panels over the events whose kind passes f: open ones,
+// those opened within newWithin, those with a Wikipedia page, and how many
+// opened in each hour today.
+func (l *Live) panels(f filter, now time.Time) panelsView {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var p panelsView
+	for _, e := range l.events {
+		if !open(e) || !f.kindOK(e) {
+			continue
+		}
+		p.Open++
+		if now.Sub(e.FirstSeen) <= newWithin {
+			p.NewHour++
+		}
+		for _, s := range e.Sightings {
+			if s.Source == "wiki" {
+				p.WithWiki++
+				break
+			}
+		}
+	}
+	hours := int(now.Sub(l.day)/time.Hour) + 1
+	perHour := make([]int, hours)
+	for _, o := range l.opened {
+		if !f.kindOK(&event.Event{Kind: o.kind}) {
+			continue
+		}
+		if h := int(o.at.Sub(l.day) / time.Hour); h >= 0 && h < hours {
+			perHour[h]++
+		}
+	}
+	top := 2
+	for _, n := range perHour {
+		top = max(top, n)
+	}
+	var b strings.Builder
+	w := 240.0 / float64(hours)
+	for i, n := range perHour {
+		fill := "#2a3a44"
+		if i == hours-1 {
+			fill = "#ffb000"
+		}
+		ht := float64(n) / float64(top) * 24
+		fmt.Fprintf(&b, `<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/>`, float64(i)*w+1, 26-ht, max(w-2, 1), ht, fill)
+	}
+	p.Rate = template.HTML(b.String()) // built from numbers only
+	return p
+}
+
+// stripView is the top strip.
+type stripView struct {
+	PostsPerSec, EditsPerSec string
+	Rising                   int
+	Cost, Lag, Clock         string
+	LagHigh                  bool
+}
+
+// risingCount returns how many clusters are rising.
+func (l *Live) risingCount() int {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return len(l.rising)
+}
+
+// todayCost returns the dollars spent on LLM calls today.
+func (l *Live) todayCost() float64 {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.cost
+}

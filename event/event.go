@@ -115,6 +115,7 @@ type Event struct {
 	ClosedAt    time.Time  `json:"closed_at"`   // zero until closed
 	WindowFrom  time.Time  `json:"window_from"` // where OpenWindow counts from, if later than FirstSeen: the younger event's start, after a merge
 	MergedInto  string     `json:"merged_into"` // closed by a merge: the event that holds its sightings now
+	Stale       bool       `json:"stale"`       // closed by work match at start: the restart no longer holds it (the story may go on under another ID)
 
 	SummarizedAt time.Time `json:"summarized_at"` // when the LLM last wrote title and summary from all sightings; zero: never
 	Mixed        bool      `json:"mixed"`         // the LLM found the sightings are about more than one story

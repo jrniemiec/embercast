@@ -1,0 +1,4 @@
+{{define "panels"}}<div class="pn conf"><div class="k">Open</div><div class="v">{{.Open}}</div></div>
+<div class="pn"><div class="k">New in the last hour</div><div class="v">{{.NewHour}}</div></div>
+<div class="pn"><div class="k">With a Wikipedia page</div><div class="v">{{.WithWiki}}</div></div>
+<div class="pn"><div class="k">Opened per hour, today</div><svg viewBox="0 0 240 26" preserveAspectRatio="none">{{.Rate}}</svg></div>{{end}}

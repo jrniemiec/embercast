@@ -30,6 +30,7 @@ import (
 	"github.com/jrniemiec/embercast/internal/watch"
 	"github.com/jrniemiec/embercast/match"
 	"github.com/jrniemiec/embercast/source"
+	"github.com/jrniemiec/embercast/web"
 	"github.com/jrniemiec/embercast/wikiwatch"
 	"github.com/jrniemiec/llm"
 )
@@ -54,6 +55,7 @@ type Config struct {
 	Watch     Watch     `json:"watch"`
 	Event     Event     `json:"event"`
 	Match     Match     `json:"match"`
+	Web       Web       `json:"web"`
 }
 
 // Event configures the event state machine; it maps onto event.Config.
@@ -87,6 +89,18 @@ type Match struct {
 func (m Match) Config(e Event) match.Config {
 	return match.Config{Event: e.Config(), MinCosine: m.MinCosine, JoinCosine: m.JoinCosine, PageJoinCosine: m.PageJoinCosine,
 		MergeCosine: m.MergeCosine, PageMergeCosine: m.PageMergeCosine}
+}
+
+// Web configures embercast web, the Today page.
+type Web struct {
+	Addr         string   `json:"addr"`          // where the page is served
+	SeriesWindow Duration `json:"series_window"` // how far back the sparklines go; read again at every start
+	StripEvery   Duration `json:"strip_every"`   // how often the top strip and panels are pushed to open pages
+}
+
+// Config returns the web settings w describes.
+func (w Web) Config() web.Config {
+	return web.Config{Addr: w.Addr, SeriesWindow: w.SeriesWindow.D(), StripEvery: w.StripEvery.D()}
 }
 
 // Watch configures embercast watch.
@@ -453,6 +467,11 @@ func Default() Config {
 			PageMergeCosine: match.DefaultPageMergeCosine, Replay: Duration(match.DefaultReplay),
 			SummaryMinSightings: match.DefaultSummaryMinSightings, SummaryAfter: match.DefaultSummaryAfter,
 			SummaryEvery: Duration(match.DefaultSummaryEvery)},
+		Web: Web{
+			Addr:         web.DefaultAddr,
+			SeriesWindow: Duration(web.DefaultSeriesWindow),
+			StripEvery:   Duration(web.DefaultStripEvery),
+		},
 		Watch: Watch{
 			Poll:           Duration(watch.DefaultPoll),
 			SilentAfter:    Duration(watch.DefaultSilentAfter),
@@ -698,6 +717,9 @@ func (c Config) Validate() error {
 		if d.v <= 0 {
 			bad(d.key, "%s is not positive", d.v)
 		}
+	}
+	if err := c.Web.Config().Validate(); err != nil {
+		bad("web", "%v", err)
 	}
 	if c.Watch.ReconnectBurst < 1 {
 		bad("watch.reconnect_burst", "%d is below 1", c.Watch.ReconnectBurst)

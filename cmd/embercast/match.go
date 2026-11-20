@@ -536,7 +536,7 @@ func (r *matchRun) closeStale(ctx context.Context, brokers []string, group strin
 		if e.State == event.Closed || r.w.Get(e.ID) != nil {
 			continue
 		}
-		e.State, e.ClosedAt, e.UpdatedAt = event.Closed, r.clock, r.clock
+		e.State, e.Stale, e.ClosedAt, e.UpdatedAt = event.Closed, true, r.clock, r.clock
 		if err := r.publish(e); err != nil {
 			return err
 		}

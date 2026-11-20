@@ -77,6 +77,13 @@ const (
 	MsgBudgetReached = "llm budget reached"
 	MsgAlertSent     = "alert sent" // embercast watch: carries component_alerted and text
 
+	// Web.
+	MsgServing          = "web serving"       // carries addr
+	MsgPageConnected    = "page connected"    // an SSE stream opened; carries pages, remote
+	MsgPageDisconnected = "page disconnected" //
+	MsgPageDropped      = "page dropped"      // its SSE queue was full; the browser reconnects
+	MsgRenderFailed     = "render failed"     // carries template
+
 	// Archive and evals.
 	MsgFileWritten   = "archive file written"
 	MsgFileDiscarded = "archive file discarded" // its partition moved to another member
