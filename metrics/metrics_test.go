@@ -16,6 +16,9 @@ func TestMetricsAndLevel(t *testing.T) {
 	Register(c)
 	Init("work test", "v1")
 	c.Add(3)
+	late := prometheus.NewCounter(prometheus.CounterOpts{Name: "embercast_test_late_total", Help: "Registered after Init."})
+	Register(late) // as a command registers its own metrics
+	late.Inc()
 	mux := http.NewServeMux()
 	Mount(mux)
 	srv := httptest.NewServer(mux)
@@ -30,6 +33,7 @@ func TestMetricsAndLevel(t *testing.T) {
 	for _, want := range []string{
 		`embercast_build_info{component="work test",version="v1"} 1`,
 		`embercast_test_items_total{component="work test"} 3`,
+		`embercast_test_late_total{component="work test"} 1`,
 		`go_goroutines{component="work test"}`,
 		"# EOF",
 	} {

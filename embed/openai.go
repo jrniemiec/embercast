@@ -63,6 +63,9 @@ func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 		if err == nil {
 			return vecs, tokens, nil
 		}
+		if ctx.Err() == nil {
+			apiErrorsTotal.WithLabelValues(o.Model).Inc()
+		}
 		var ae *apiError
 		if errors.As(err, &ae) && !ae.retryable() {
 			return nil, 0, err

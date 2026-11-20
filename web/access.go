@@ -3,18 +3,27 @@ package web
 import (
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jrniemiec/embercast/internal/elog"
 )
 
 // logRequests logs one line per request once it is served: what was asked,
-// by whom, and how it went. Prometheus scrapes are left out.
+// by whom, and how it went. Prometheus scrapes are counted but not logged.
 func (s *Server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rw := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
+		route := r.Pattern // set by the mux on r itself
+		if route == "" {
+			route = "none"
+		}
+		requestsTotal.WithLabelValues(route, strconv.Itoa(rw.status)).Inc()
+		if r.URL.Path != "/updates" {
+			requestDuration.WithLabelValues(route).Observe(time.Since(start).Seconds())
+		}
 		if r.URL.Path == "/metrics" {
 			return // a scrape every 15 s would drown the log
 		}

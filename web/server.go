@@ -136,6 +136,7 @@ func (s *Server) Run(ctx context.Context) error {
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	metrics.Mount(mux)
+	pagesConnected.WithLabelValues().Set(0)
 
 	// Requests share ctx, so open SSE streams end when it does; no write
 	// timeout, since an SSE response never finishes.
@@ -307,6 +308,7 @@ func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.subs[sub] = true
 	n := len(s.subs)
+	pagesConnected.WithLabelValues().Set(float64(n))
 	s.mu.Unlock()
 	s.log.Info(elog.MsgPageConnected, "pages", n, "remote", r.RemoteAddr)
 	defer func() {
@@ -367,6 +369,7 @@ func (s *Server) drop(sub *subscriber) {
 	if s.subs[sub] {
 		delete(s.subs, sub)
 		close(sub.ch)
+		pagesConnected.WithLabelValues().Set(float64(len(s.subs)))
 	}
 }
 

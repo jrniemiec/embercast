@@ -160,6 +160,7 @@ func (r *matchRun) summarized(res summaryRes) error {
 	r.st.tokensOut += out
 	if res.err != nil {
 		r.st.summaryFailed++
+		matchSummaries.WithLabelValues("failed").Inc()
 		r.log.Warn(elog.MsgSummaryFailed, elog.Event, res.id, "calls", len(res.calls), elog.Err, res.err.Error())
 		return nil
 	}
@@ -168,6 +169,7 @@ func (r *matchRun) summarized(res summaryRes) error {
 		return nil
 	}
 	r.st.summarized++
+	matchSummaries.WithLabelValues("ok").Inc()
 	old := e.Title
 	e.SetSummary(res.reply.Title, res.reply.Summary, res.reply.Mixed, r.clock)
 	r.log.Info(elog.MsgEventSummarized, elog.Event, e.ID, elog.Title, e.Title, "old_title", old, "summary", e.Summary,

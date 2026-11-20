@@ -15,6 +15,7 @@ import (
 var (
 	reg     = prometheus.NewRegistry()
 	pending []prometheus.Collector
+	wrapped prometheus.Registerer // reg with the component label; nil before Init
 
 	buildInfo = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "embercast_build_info",
@@ -22,9 +23,14 @@ var (
 	}, []string{"version"})
 )
 
-// Register adds collectors to be registered at Init. Call it from a
-// package's init, so its metrics exist before Init adds the component label.
+// Register adds collectors to the registry. Before Init, from a package's
+// init, they wait for Init to add the component label; after it, from a
+// command that alone has these metrics, they are registered at once.
 func Register(cs ...prometheus.Collector) {
+	if wrapped != nil {
+		wrapped.MustRegister(cs...)
+		return
+	}
 	pending = append(pending, cs...)
 }
 
@@ -32,8 +38,8 @@ func Register(cs ...prometheus.Collector) {
 // everything passed to Register, all labelled with component: the process
 // name, as the log file is named ("work archive llm.calls").
 func Init(component, version string) {
-	r := prometheus.WrapRegistererWith(prometheus.Labels{"component": component}, reg)
-	r.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), buildInfo)
-	r.MustRegister(pending...)
+	wrapped = prometheus.WrapRegistererWith(prometheus.Labels{"component": component}, reg)
+	wrapped.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}), buildInfo)
+	wrapped.MustRegister(pending...)
 	buildInfo.WithLabelValues(version).Set(1)
 }

@@ -34,6 +34,7 @@ const DefaultRollEvery = time.Hour
 type Writer[R any] struct {
 	root   string
 	table  string
+	topic  string
 	roll   time.Duration
 	row    func(bus.Record) (R, error) // decodes a record into its row
 	commit func(bus.Record) error
@@ -110,6 +111,7 @@ func newWriter[R any](root, table, topic string, roll time.Duration, row func(bu
 	w := &Writer[R]{
 		root:   root,
 		table:  table,
+		topic:  topic,
 		roll:   roll,
 		row:    row,
 		commit: commit,
@@ -133,9 +135,11 @@ func newWriter[R any](root, table, topic string, roll time.Duration, row func(bu
 // logged: a restart would only fail on it again.
 func (w *Writer[R]) Add(r bus.Record) error {
 	w.st.records++
+	recordsTotal.WithLabelValues(w.topic).Inc()
 	row, err := w.row(r)
 	if err != nil {
 		w.st.skipped++
+		skippedTotal.WithLabelValues(w.topic).Inc()
 		w.log.Warn(elog.MsgConsumeErr, "partition", r.Partition, elog.Offset, r.Offset,
 			elog.Reason, "bad message", elog.Err, err)
 		return nil
@@ -157,6 +161,7 @@ func (w *Writer[R]) Add(r bus.Record) error {
 			return err
 		}
 		w.open[r.Partition] = f
+		openFiles.WithLabelValues(w.topic).Set(float64(len(w.open)))
 	}
 	if _, err := f.pw.Write([]R{row}); err != nil {
 		return fmt.Errorf("archive %s: %w", f.tmp, err)
@@ -198,6 +203,7 @@ func (w *Writer[R]) Discard(partitions []int32) {
 			f.f.Close()
 			os.Remove(f.tmp)
 			delete(w.open, part)
+			openFiles.WithLabelValues(w.topic).Set(float64(len(w.open)))
 			w.log.Info(elog.MsgFileDiscarded, "partition", part, elog.Path, f.tmp, elog.Records, f.rows)
 		}
 	}
@@ -236,6 +242,7 @@ func (w *Writer[R]) create(r bus.Record, day string) (*file[R], error) {
 // finish puts f in place and commits its partition; see Writer.
 func (w *Writer[R]) finish(part int32, f *file[R]) error {
 	delete(w.open, part)
+	openFiles.WithLabelValues(w.topic).Set(float64(len(w.open)))
 	err := f.pw.Close()
 	if err == nil {
 		err = f.f.Sync()
@@ -256,6 +263,7 @@ func (w *Writer[R]) finish(part int32, f *file[R]) error {
 		return err
 	}
 	w.st.files++
+	filesWrittenTotal.WithLabelValues(w.topic).Inc()
 	size := int64(-1)
 	if info, err := os.Stat(f.path); err == nil {
 		size = info.Size()

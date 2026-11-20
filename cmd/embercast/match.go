@@ -172,6 +172,7 @@ func workMatch(args []string, cfg config.Config) error {
 
 	log := elog.Default().With(elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
+	registerMatchMetrics()
 	r := &matchRun{
 		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key),
 		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{},
@@ -249,6 +250,8 @@ func workMatch(args []string, cfg config.Config) error {
 		if err := r.flush(); err != nil {
 			return err
 		}
+		matchEvents.Set(float64(r.w.Len()))
+		matchLag.Set(lagSeconds(r.clock))
 	}
 }
 
@@ -282,6 +285,7 @@ func decode(rec bus.Record, topic string, r *matchRun) (matchItem, bool) {
 	}
 	if err != nil {
 		r.st.bad++
+		matchBad.Inc()
 		r.log.Warn(elog.MsgConsumeErr, elog.Topic, topic, elog.Offset, rec.Offset, elog.Reason, "bad message", elog.Err, err)
 		return matchItem{}, false
 	}
@@ -377,17 +381,20 @@ func (r *matchRun) handle(ctx context.Context, it matchItem) error {
 	switch {
 	case it.cluster != nil && it.cluster.Title == "":
 		r.st.untitled++ // its titled message follows
+		matchWaiting.WithLabelValues("untitled").Inc()
 		return nil
 	case it.cluster != nil:
 		s = match.FromCluster(*it.cluster)
 	case it.spike.Summary == "" && !r.waited[it.spike.Title]:
 		r.waited[it.spike.Title] = true // its summary follows within seconds
 		r.st.unsummarized++
+		matchWaiting.WithLabelValues("unsummarized").Inc()
 		return nil
 	default:
 		s = match.FromSpike(*it.spike, r.pageVector(ctx, *it.spike))
 	}
 	r.st.sightings++
+	matchSightings.Inc()
 	e, ch, d, err := r.w.Place(s, r.clock)
 	if err != nil {
 		r.log.Warn(elog.MsgMatched, elog.Source, s.Source, "ref", s.Ref, elog.Err, err.Error())
@@ -410,11 +417,14 @@ func (r *matchRun) pageVector(ctx context.Context, sp bus.Spike) []float32 {
 	vecs, tokens, err := r.emb.Embed(ctx, []string{text})
 	r.st.embedCalls++
 	r.st.embedTokens += tokens
+	matchEmbedTok.Add(float64(tokens))
 	if err != nil || len(vecs) != 1 {
 		r.st.embedFailed++
+		matchEmbeds.WithLabelValues("failed").Inc()
 		r.log.Warn(elog.MsgEmbedRetry, elog.Page, sp.Title, elog.Reason, "page not embedded; words only", elog.Err, fmt.Sprint(err))
 		return nil
 	}
+	matchEmbeds.WithLabelValues("ok").Inc()
 	r.vectors[text] = vecs[0]
 	return vecs[0]
 }
@@ -441,6 +451,7 @@ func (r *matchRun) advance(t time.Time) error {
 	}
 	for _, m := range r.w.Merge(r.clock) {
 		r.st.merged += len(m.From)
+		matchMerged.Add(float64(len(m.From)))
 		r.logMerge(m)
 		r.noteSummary(m.Into, changeMerged)
 		if err := r.changed(m.Into, m.Change); err != nil {
@@ -480,6 +491,7 @@ func (r *matchRun) publish(e *event.Event) error {
 	}
 	if r.sent[e.ID] == string(b) {
 		r.st.unchanged++
+		matchUnchanged.Inc()
 		return nil
 	}
 	if e.State == event.Closed {
@@ -491,6 +503,7 @@ func (r *matchRun) publish(e *event.Event) error {
 		return err
 	}
 	r.st.published++
+	matchPublished.Inc()
 	r.pending = true
 	return nil
 }
@@ -522,6 +535,7 @@ func (r *matchRun) closeStale(ctx context.Context, brokers []string, group strin
 			e := &event.Event{}
 			if err := json.Unmarshal(rec.Value, e); err != nil || e.ID == "" {
 				r.st.bad++
+				matchBad.Inc()
 				continue
 			}
 			last[e.ID] = e
@@ -583,11 +597,14 @@ func (r *matchRun) logDecision(s event.Sighting, e *event.Event, ch event.Change
 	switch {
 	case d.Reason == match.ReasonHeld:
 		r.st.held++
+		matchHeld.Inc()
 	case d.Join == nil:
 		r.st.opened++
+		matchOpened.Inc()
 		msg = elog.MsgEventOpened
 	default:
 		r.st.joined++
+		matchJoined.Inc()
 	}
 	attrs := []any{elog.Source, s.Source, "ref", s.Ref, elog.Title, s.Title, elog.Event, e.ID, elog.State, e.State,
 		"change", string(ch), elog.Reason, d.Reason, "candidates", logCandidates(d)}

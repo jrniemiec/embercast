@@ -100,6 +100,7 @@ func (e *Embedder) Embed(ctx context.Context, posts []bus.Post) ([]bus.Vector, S
 		e.seen.Put(t, got[i])
 	}
 	st.Embedded, st.Calls, st.Tokens = len(todo), calls, tokens
+	count(e.Model.Model, st)
 
 	out := make([]bus.Vector, 0, len(posts)-st.Short)
 	for i, p := range posts {
@@ -147,6 +148,7 @@ func (e *Embedder) embedAll(ctx context.Context, texts []string) (vecs [][]float
 				return
 			}
 			copy(vecs[start:end], vs)
+			batchDuration.WithLabelValues(e.Model.Model).Observe(time.Since(t0).Seconds())
 			calls++
 			tokens += tok
 			elog.Debug(elog.MsgEmbedded, elog.Model, e.Model.Model, elog.Count, end-start,

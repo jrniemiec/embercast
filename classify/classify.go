@@ -52,6 +52,9 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 	var err error
 	for range max(c.Tries, 1) {
 		if err = c.Budget.take(ctx); err != nil {
+			if errors.Is(err, ErrBudget) {
+				llmCallsTotal.WithLabelValues(c.LLM.Name(), job, "refused").Inc()
+			}
 			break // ErrBudget, or ctx done while waiting: no call made
 		}
 		call := Call{Job: job, Prompt: prompt, Model: c.LLM.Name(), Input: input}
@@ -61,7 +64,7 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 		call.Output, call.Usage, err = c.LLM.Chat(cctx, system, []llm.Message{{Role: llm.RoleUser, Content: input}})
 		call.Took = time.Since(began)
 		cancel()
-		c.Budget.spend(call.Usage)
+		cost := c.Budget.spend(call.Usage)
 		if err == nil {
 			if err = parse(call.Output); err != nil {
 				elog.Warn(elog.MsgLLMInvalid, "job", job, elog.Model, call.Model, elog.Err, err.Error(),
@@ -71,6 +74,7 @@ func (c *Classifier) ask(ctx context.Context, job, prompt, system, input string,
 		if err != nil {
 			call.Err = err.Error()
 		}
+		countCall(call, cost)
 		calls = append(calls, call)
 		if err == nil || ctx.Err() != nil || errors.Is(err, llm.ErrContextFull) {
 			break

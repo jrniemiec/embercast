@@ -152,6 +152,7 @@ func workCluster(args []string, cfg config.Config) error {
 	log := elog.Default().With(elog.Topic, bus.TopicVectors, elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 
+	registerClusterMetrics()
 	r := &clusterRun{
 		tr: cluster.NewTracker(cc, bc), sink: sink, calls: calls, log: log,
 		bucket: bc.Bucket, rising: map[string]time.Time{},
@@ -178,6 +179,7 @@ func workCluster(args []string, cfg config.Config) error {
 				var v bus.Vector
 				if err := json.Unmarshal(rec.Value, &v); err != nil {
 					r.st.bad++
+					clusterBad.Inc()
 					log.Warn(elog.MsgConsumeErr, "partition", rec.Partition, elog.Offset, rec.Offset,
 						elog.Reason, "bad message", elog.Err, err)
 					continue
@@ -200,6 +202,9 @@ func workCluster(args []string, cfg config.Config) error {
 		if err := r.collect(); err != nil {
 			return err
 		}
+		clusterClusters.Set(float64(r.tr.Set().Len()))
+		clusterRising.Set(float64(len(r.rising)))
+		clusterLag.Set(lagSeconds(r.clock))
 		if !r.live && !r.clock.IsZero() && time.Since(r.clock) < caughtUp {
 			r.live = true
 			log.Info(elog.MsgCaughtUp, elog.Posts, posts, "clusters", r.tr.Set().Len(), "rising", len(r.rising),
@@ -258,16 +263,21 @@ func (r *clusterRun) add(v bus.Vector, at time.Time) error {
 	}
 	began := time.Now()
 	_, isNew, err := r.tr.Add(v, at)
-	r.st.add += time.Since(began)
+	took := time.Since(began)
+	r.st.add += took
 	if err != nil {
 		// A vector of another length: embed.dims changed under us.
 		r.st.bad++
+		clusterBad.Inc()
 		r.log.Warn(elog.MsgConsumeErr, elog.Reason, "vector length", elog.Err, err.Error())
 		return nil
 	}
 	r.st.posts++
+	clusterPosts.Inc()
+	clusterAdd.Observe(took.Seconds())
 	if isNew {
 		r.st.created++
+		clusterCreated.Inc()
 	}
 	return nil
 }
@@ -295,6 +305,7 @@ func (r *clusterRun) advance(t time.Time) error {
 func (r *clusterRun) tick(end time.Time) error {
 	ups, evicted := r.tr.Tick(end)
 	r.st.evicted += len(evicted)
+	clusterEvicted.Add(float64(len(evicted)))
 	for _, c := range evicted {
 		delete(r.rising, c.ID)
 		delete(r.last, c.ID)
@@ -326,6 +337,7 @@ func (r *clusterRun) tick(end time.Time) error {
 			return err
 		}
 		r.st.published++
+		clusterPublished.Inc()
 		if m.Rising {
 			r.last[m.ID] = m
 		} else {
@@ -418,6 +430,7 @@ func (r *clusterRun) titled(res titleRes) error {
 	c.Label = cluster.Label{Title: l.Title, Description: l.Description, Category: l.Category, Kind: l.Kind,
 		Keywords: l.Keywords, Entities: l.Entities}
 	r.st.titled++
+	clusterTitled.Inc()
 	model := ""
 	if len(res.calls) > 0 {
 		model = res.calls[0].Model
@@ -438,6 +451,7 @@ func (r *clusterRun) titled(res titleRes) error {
 		return err
 	}
 	r.st.published++
+	clusterPublished.Inc()
 	return r.sink.Flush()
 }
 

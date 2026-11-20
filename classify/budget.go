@@ -80,7 +80,9 @@ func (b *Budget) Exhausted() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollDay(b.clock())
-	return b.spent >= b.DailyUSD
+	reached := b.spent >= b.DailyUSD
+	setBudgetReached(reached)
+	return reached
 }
 
 // Spent returns today's spend in dollars.
@@ -104,7 +106,9 @@ func (b *Budget) take(ctx context.Context) error {
 		b.mu.Lock()
 		now := b.clock()
 		b.rollDay(now)
-		if b.DailyUSD > 0 && b.spent >= b.DailyUSD {
+		reached := b.DailyUSD > 0 && b.spent >= b.DailyUSD
+		setBudgetReached(reached)
+		if reached {
 			if !b.warned {
 				b.warned = true
 				elog.Warn(elog.MsgBudgetReached, "daily_usd", b.DailyUSD, "spent_usd", b.spent)
@@ -130,13 +134,15 @@ func (b *Budget) take(ctx context.Context) error {
 	}
 }
 
-// spend adds a call's cost to today's.
-func (b *Budget) spend(u llm.Usage) {
+// spend adds a call's cost to today's and returns it.
+func (b *Budget) spend(u llm.Usage) float64 {
 	if b == nil {
-		return
+		return 0
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.rollDay(b.clock())
-	b.spent += (float64(u.InputTokens)*b.PriceIn + float64(u.OutputTokens)*b.PriceOut) / 1e6
+	cost := (float64(u.InputTokens)*b.PriceIn + float64(u.OutputTokens)*b.PriceOut) / 1e6
+	b.spent += cost
+	return cost
 }

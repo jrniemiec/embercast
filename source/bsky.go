@@ -147,7 +147,7 @@ type Emit func(p bus.Post, at BskyCursor) error
 // sink that cannot write is not fixed by reconnecting.
 func (b *Bsky) Run(ctx context.Context, from BskyCursor, emit Emit) error {
 	log := elog.Default().With(elog.Source, "bsky")
-	st := newStats()
+	st := newStats("bsky")
 	defer st.write(log)
 
 	cfg := b.withDefaults()
@@ -165,11 +165,13 @@ func (b *Bsky) Run(ctx context.Context, from BskyCursor, emit Emit) error {
 			err = fmt.Errorf("dial: %w", err)
 		} else {
 			c.SetReadLimit(1 << 20) // the default 32 KB is smaller than some posts with embeds
+			connected.WithLabelValues("bsky").Set(1)
 			if pos == (BskyCursor{}) {
 				hlog.Info(elog.MsgConnected, elog.Cursor, "live")
 			}
 			n, err = readLoop(ctx, c, &cfg, u, exact, &pos, emit, hlog, st)
 			c.CloseNow()
+			connected.WithLabelValues("bsky").Set(0)
 		}
 		if ctx.Err() != nil {
 			return nil
@@ -183,6 +185,7 @@ func (b *Bsky) Run(ctx context.Context, from BskyCursor, emit Emit) error {
 			delay = cfg.FirstRetry
 		}
 		hlog.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.Cursor)
+		reconnectsTotal.WithLabelValues("bsky").Inc()
 
 		// A connection fails the host if it delivered nothing, or if it
 		// stalled before it was healthy: a host that sends a few seconds and
@@ -248,11 +251,11 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact b
 			if pos.TimeUS != 0 {
 				saved = time.UnixMicro(pos.TimeUS)
 			}
-			logResumed(log, pos.Cursor, saved, time.UnixMicro(ev.TimeUS), b.LostWarn)
+			logResumed(log, "bsky", pos.Cursor, saved, time.UnixMicro(ev.TimeUS), b.LostWarn)
 			resuming = false
 		}
 
-		st.read++
+		st.readOne(time.UnixMicro(ev.TimeUS))
 		p, reason, clamped := toPost(ev, b.Lang, b.MinRunes)
 		if reason != "" {
 			st.drop(reason)
@@ -267,9 +270,9 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact b
 			if err := emit(p, BskyCursor{ev.Cursor, ev.TimeUS, u}); err != nil {
 				return n, sinkError{err}
 			}
-			st.kept++
+			st.keep()
 			if clamped {
-				st.clamped++
+				st.clamp()
 			}
 		}
 		*pos = BskyCursor{ev.Cursor, ev.TimeUS, u}
@@ -287,7 +290,7 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact b
 // and first: near zero within the replay window, and the size of the hole
 // when the cursor had already fallen out of it. Lost above lostWarn is a
 // WARN.
-func logResumed(log *elog.Logger, cursor any, saved, first time.Time, lostWarn time.Duration) {
+func logResumed(log *elog.Logger, src string, cursor any, saved, first time.Time, lostWarn time.Duration) {
 	gap := time.Since(first).Round(time.Second)
 	if saved.IsZero() {
 		log.Info(elog.MsgResumed, elog.Cursor, cursor, elog.Gap, gap.String())
@@ -296,6 +299,7 @@ func logResumed(log *elog.Logger, cursor any, saved, first time.Time, lostWarn t
 	lost := first.Sub(saved).Round(time.Second)
 	args := []any{elog.Cursor, cursor, elog.Gap, gap.String(), elog.Lost, lost.String()}
 	if lost > lostWarn {
+		lostSecondsTotal.WithLabelValues(src).Add(lost.Seconds())
 		log.Warn(elog.MsgResumed, args...)
 		return
 	}
@@ -498,17 +502,42 @@ func eventTime(createdAt string, timeUS int64) (t time.Time, clamped bool) {
 	return t.UTC(), false
 }
 
-// stats counts one interval for the stats line. With metrics postponed, this
-// line is the only record of volume and of what the filter throws away.
+// stats counts one interval for the stats line, and the same events as
+// metrics, which count since the process started.
 type stats struct {
+	src                 string
 	read, kept, clamped int
 	dropped             map[string]int
 	since               time.Time
 }
 
-func newStats() *stats { return &stats{dropped: map[string]int{}, since: time.Now()} }
+func newStats(src string) *stats {
+	return &stats{src: src, dropped: map[string]int{}, since: time.Now()}
+}
 
-func (s *stats) drop(reason string) { s.dropped[reason]++ }
+// readOne counts an event read; at is its stream time, zero if unknown.
+func (s *stats) readOne(at time.Time) {
+	s.read++
+	itemsTotal.WithLabelValues(s.src).Inc()
+	if !at.IsZero() {
+		lastItemTime.WithLabelValues(s.src).Set(float64(at.UnixMilli()) / 1000)
+	}
+}
+
+func (s *stats) keep() {
+	s.kept++
+	keptTotal.WithLabelValues(s.src).Inc()
+}
+
+func (s *stats) clamp() {
+	s.clamped++
+	clampedTotal.WithLabelValues(s.src).Inc()
+}
+
+func (s *stats) drop(reason string) {
+	s.dropped[reason]++
+	droppedTotal.WithLabelValues(s.src, reason).Inc()
+}
 
 func (s *stats) write(log *elog.Logger) {
 	log.Info(elog.MsgStats,
@@ -517,5 +546,5 @@ func (s *stats) write(log *elog.Logger) {
 		"clamped", s.clamped,
 		elog.Dropped, s.dropped,
 		elog.Took, time.Since(s.since).Round(time.Second).String())
-	*s = *newStats()
+	*s = *newStats(s.src)
 }

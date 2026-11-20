@@ -105,6 +105,7 @@ func workWikiwatch(args []string, cfg config.Config) error {
 	log := elog.Default().With(elog.Topic, bus.TopicEdits, elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 
+	registerWikiwatchMetrics()
 	r := &wikiRun{
 		tr: wikiwatch.NewTracker(wc, bc), sink: sink, log: log, bucket: bc.Bucket,
 		spiking: map[string]time.Time{}, last: map[string]bus.Spike{}, pending: map[string]bool{},
@@ -132,6 +133,7 @@ func workWikiwatch(args []string, cfg config.Config) error {
 				var e bus.Edit
 				if err := json.Unmarshal(rec.Value, &e); err != nil {
 					r.st.bad++
+					wikiBad.Inc()
 					log.Warn(elog.MsgConsumeErr, "partition", rec.Partition, elog.Offset, rec.Offset,
 						elog.Reason, "bad message", elog.Err, err)
 					continue
@@ -154,6 +156,9 @@ func workWikiwatch(args []string, cfg config.Config) error {
 		if err := r.collect(); err != nil {
 			return err
 		}
+		wikiPages.Set(float64(r.tr.Len()))
+		wikiSpiking.Set(float64(len(r.spiking)))
+		wikiLag.Set(lagSeconds(r.clock))
 		if !r.live && !r.clock.IsZero() && time.Since(r.clock) < caughtUp {
 			r.live = true
 			log.Info(elog.MsgCaughtUp, elog.Edits, edits, "pages", r.tr.Len(), "spiking", len(r.spiking),
@@ -199,11 +204,14 @@ func (r *wikiRun) add(e bus.Edit, at time.Time) error {
 		return err
 	}
 	r.st.edits++
+	wikiEdits.Inc()
 	if ok, drop := wikiwatch.Keep(e); !ok {
 		r.st.dropped[drop]++
+		wikiDropped.WithLabelValues(drop).Inc()
 		return nil
 	}
 	r.st.kept++
+	wikiKept.Inc()
 	r.tr.Add(e, at)
 	return nil
 }
@@ -231,6 +239,7 @@ func (r *wikiRun) advance(t time.Time) error {
 func (r *wikiRun) tick(end time.Time) error {
 	ups, evicted := r.tr.Tick(end)
 	r.st.evicted += len(evicted)
+	wikiEvicted.Add(float64(len(evicted)))
 	for _, p := range evicted {
 		delete(r.spiking, p.Title)
 		delete(r.last, p.Title)
@@ -262,6 +271,7 @@ func (r *wikiRun) tick(end time.Time) error {
 			return err
 		}
 		r.st.published++
+		wikiPublished.Inc()
 		if u.Spiking {
 			r.last[m.Title] = m
 		} else {
@@ -303,6 +313,7 @@ func (r *wikiRun) fetched(res fetchRes) error {
 	delete(r.pending, res.title)
 	if res.err != nil {
 		r.st.fetchFailed++
+		wikiFetches.WithLabelValues("failed").Inc()
 		r.log.Warn(elog.MsgPageFetched, elog.Page, res.title, elog.Took, res.took.Round(time.Millisecond).String(), elog.Err, res.err.Error())
 		return nil
 	}
@@ -312,6 +323,7 @@ func (r *wikiRun) fetched(res fetchRes) error {
 	}
 	p.Summary = res.summary
 	r.st.fetched++
+	wikiFetches.WithLabelValues("ok").Inc()
 	r.log.Info(elog.MsgPageFetched, elog.Page, p.Title, "summary", oneLine(res.summary), elog.Took, res.took.Round(time.Millisecond).String())
 	m, ok := r.last[p.Title]
 	if !ok {
@@ -323,6 +335,7 @@ func (r *wikiRun) fetched(res fetchRes) error {
 		return err
 	}
 	r.st.published++
+	wikiPublished.Inc()
 	return r.sink.Flush()
 }
 

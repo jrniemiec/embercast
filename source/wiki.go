@@ -116,7 +116,7 @@ type wikiPosition struct {
 // sink that cannot write is not fixed by reconnecting.
 func (w *Wiki) Run(ctx context.Context, lastID string, at time.Time, emit WikiEmit) error {
 	log := elog.Default().With(elog.Source, "wiki")
-	st := newStats()
+	st := newStats("wiki")
 	defer st.write(log)
 
 	cfg := w.withDefaults()
@@ -136,7 +136,9 @@ func (w *Wiki) Run(ctx context.Context, lastID string, at time.Time, emit WikiEm
 		if time.Since(started) >= cfg.HealthyAfter {
 			delay = cfg.FirstRetry
 		}
+		connected.WithLabelValues("wiki").Set(0)
 		log.Warn(elog.MsgDisconnected, elog.Err, err.Error(), elog.Cursor, pos.lastID)
+		reconnectsTotal.WithLabelValues("wiki").Inc()
 		log.Info(elog.MsgReconnecting, "in", delay.String())
 		select {
 		case <-ctx.Done():
@@ -178,6 +180,7 @@ func wikiConnection(ctx context.Context, w *Wiki, pos *wikiPosition, emit WikiEm
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("dial: %s", resp.Status)
 	}
+	connected.WithLabelValues("wiki").Set(1)
 	switch {
 	case pos.lastID != "":
 	case pos.at.IsZero():
@@ -212,11 +215,11 @@ func wikiConnection(ctx context.Context, w *Wiki, pos *wikiPosition, emit WikiEm
 			if cursor == "" {
 				cursor, saved = "since "+pos.at.UTC().Format(time.RFC3339), time.Time{}
 			}
-			logResumed(log, cursor, saved, rc.Meta.DT, w.LostWarn)
+			logResumed(log, "wiki", cursor, saved, rc.Meta.DT, w.LostWarn)
 			resuming = false
 		}
 
-		st.read++
+		st.readOne(rc.Meta.DT)
 		e, reason := toEdit(rc, w.Wiki)
 		if reason != "" {
 			st.drop(reason)
@@ -232,7 +235,7 @@ func wikiConnection(ctx context.Context, w *Wiki, pos *wikiPosition, emit WikiEm
 			if err := emit(e, ev.ID, rc.Meta.DT); err != nil {
 				return sinkError{err}
 			}
-			st.kept++
+			st.keep()
 		}
 		*pos = wikiPosition{ev.ID, rc.Meta.DT}
 

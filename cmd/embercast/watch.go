@@ -44,6 +44,7 @@ var rotated = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}`)
 // runWatch runs embercast watch.
 func runWatch(args []string, cfg config.Config) error {
 	wc := cfg.Watch.Config()
+	registerWatchMetrics()
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	notify := fs.Bool("notify", cfg.Watch.Notify, "show macOS notifications; false only prints (watch.notify)")
 	fs.Usage = func() {
@@ -139,6 +140,7 @@ func (t *tailed) read(path string) [][]byte {
 func send(a watch.Alert, notify bool) {
 	fmt.Printf("%s  %s: %s\n", time.Now().Format("15:04:05"), a.Title, a.Text)
 	elog.Info(elog.MsgAlertSent, elog.Component+"_alerted", a.Title, "text", a.Text)
+	watchAlerts.Inc()
 	if !notify {
 		return
 	}
