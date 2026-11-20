@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config targets ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -37,6 +37,19 @@ down-services:
 
 ps-services:
 	@brew services list | grep -E 'kafka|prometheus|grafana' || true
+
+# Point the brew Prometheus at deploy/prometheus/prometheus.yml and restart it.
+# Run once after install-services, and again after moving the repo.
+PROM_ARGS ?= $(shell brew --prefix)/etc/prometheus.args
+prometheus-config:
+	promtool check config deploy/prometheus/prometheus.yml
+	@[ -f $(PROM_ARGS).orig ] || cp $(PROM_ARGS) $(PROM_ARGS).orig
+	sed -i '' 's|^--config.file .*|--config.file $(CURDIR)/deploy/prometheus/prometheus.yml|' $(PROM_ARGS)
+	brew services restart prometheus
+
+# Every scrape target and whether it is up.
+targets:
+	@curl -s localhost:9090/api/v1/targets | jq -r '.data.activeTargets[] | "\(.health)\t\(.labels.instance)\t\(.lastError)"'
 
 topics: build
 	bin/$(BINARY) topics create

@@ -1,0 +1,32 @@
+# Prometheus for embercast. The brew service reads this file directly
+# (make prometheus-config points it here), so the targets live in git.
+#
+# The ports must match metrics.ports in local/config/embercast.jsonc; a
+# mismatch shows as a target down. Every series already carries component
+# (the process name); Prometheus adds job and instance (host:port).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  # OpenMetrics first, plain Prometheus text as the fallback; no protobuf,
+  # since nothing uses native histograms.
+  scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
+
+scrape_configs:
+  - job_name: embercast
+    static_configs:
+      - targets:
+          - localhost:9101 # read bsky
+          - localhost:9102 # read wiki
+          - localhost:9103 # work embed
+          - localhost:9104 # work cluster
+          - localhost:9105 # work wikiwatch
+          - localhost:9106 # work match
+          - localhost:9107 # work archive (bsky.posts)
+          - localhost:9108 # work archive llm.calls
+          - localhost:9109 # work archive wiki.edits
+          - localhost:9110 # watch
+          - localhost:8080 # web, on web.addr
+
+  - job_name: prometheus
+    static_configs:
+      - targets: [localhost:9090]
