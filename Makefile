@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -36,7 +36,7 @@ down-services:
 	brew services stop node_exporter grafana prometheus kafka
 
 ps-services:
-	@brew services list | grep -E 'kafka|prometheus|grafana|node_exporter' || true
+	@brew services list | grep -E 'kafka|prometheus|grafana|node_exporter|ollama' || true
 
 # Point the brew Prometheus at deploy/prometheus/prometheus.yml and restart it.
 # Run once after install-services, and again after moving the repo.
@@ -77,6 +77,46 @@ grafana-config:
 		'      path: $(CURDIR)/deploy/grafana/dashboards' \
 		> $(GRAFANA_DASHBOARDS)
 	brew services restart grafana
+
+# Local models for the embedding and LLM benchmark
+# (local/embercast-benchmark-local-llms.md). Ollama itself comes from
+# ~/dev/mac (make ollama); make up-ollama starts it, now and at login.
+# One model: make install-models PULL_MODELS=bge-m3
+PULL_MODELS ?= nomic-embed-text qwen3-embedding:0.6b qwen3-embedding:4b bge-m3 embeddinggemma \
+	qwen3:8b gemma3:12b llama3.1:8b
+install-models:
+	@command -v ollama >/dev/null || { echo "ollama is not installed: run make ollama in ~/dev/mac"; exit 1; }
+	@ollama list >/dev/null 2>&1 || { echo "ollama is not running: make up-ollama"; exit 1; }
+	@for m in $(PULL_MODELS); do ollama pull $$m || exit 1; done
+
+# Kept out of up-services until the pipeline itself uses local models.
+up-ollama:
+	brew services start ollama
+down-ollama:
+	brew services stop ollama
+
+# A Python venv with mlx-embeddings. MLX models download from Hugging Face
+# on first use.
+MLX_VENV ?= local/mlx
+MLX_PYTHON ?= python3.13
+install-mlx:
+	@command -v $(MLX_PYTHON) >/dev/null || { echo "$(MLX_PYTHON) is not installed"; exit 1; }
+	@[ -x $(MLX_VENV)/bin/python ] || $(MLX_PYTHON) -m venv $(MLX_VENV)
+	$(MLX_VENV)/bin/pip install --quiet --upgrade pip mlx-embeddings
+
+# The MLX embeddings server (deploy/mlx/server.py) in the background, on
+# localhost:$(MLX_PORT). Log in local/logs/mlx.log.
+MLX_PORT ?= 8090
+MLX_PID  := local/run/mlx.pid
+up-mlx:
+	@[ -x $(MLX_VENV)/bin/python ] || { echo "no MLX venv: make install-mlx"; exit 1; }
+	@if [ -f $(MLX_PID) ] && kill -0 $$(cat $(MLX_PID)) 2>/dev/null; then echo "mlx already running (pid $$(cat $(MLX_PID)))"; exit 0; fi; \
+	mkdir -p local/run $(LOGS); \
+	nohup $(MLX_VENV)/bin/python deploy/mlx/server.py -port $(MLX_PORT) >> $(LOGS)/mlx.log 2>&1 & echo $$! > $(MLX_PID); \
+	echo "mlx started (pid $$!, port $(MLX_PORT))"
+down-mlx:
+	@if [ -f $(MLX_PID) ] && kill $$(cat $(MLX_PID)) 2>/dev/null; then echo "mlx stopped"; else echo "mlx not running"; fi; \
+	rm -f $(MLX_PID)
 
 # The 11 long-running processes, in the background (deploy/procs.sh):
 # make start, make stop P=match, make restart P=match, make status.
