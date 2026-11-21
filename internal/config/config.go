@@ -211,6 +211,8 @@ type Embed struct {
 	Timeout     Duration `json:"timeout"`     // one call
 	FirstRetry  Duration `json:"first_retry"` // after a rate limit, 5xx or network error; doubles
 	MaxRetry    Duration `json:"max_retry"`
+	Price       float64  `json:"price"`     // dollars per million tokens, for the cost metric
+	DailyUSD    float64  `json:"daily_usd"` // spend cap per process per UTC day; 0: no cap
 }
 
 // Cluster configures work cluster. Every field but Replay and Title maps
@@ -432,6 +434,8 @@ func Default() Config {
 			Timeout:     Duration(embed.DefaultTimeout),
 			FirstRetry:  Duration(embed.DefaultFirstRetry),
 			MaxRetry:    Duration(embed.DefaultMaxRetry),
+			Price:       embed.DefaultPrice,
+			DailyUSD:    embed.DefaultDailyUSD,
 		},
 		Cluster: Cluster{
 			Threshold:    cluster.DefaultThreshold,
@@ -695,6 +699,12 @@ func (c Config) Validate() error {
 	if e.MaxRetry < e.FirstRetry {
 		bad("embed.max_retry", "%s is below first_retry %s", e.MaxRetry, e.FirstRetry)
 	}
+	if e.Price < 0 {
+		bad("embed.price", "%g is negative", e.Price)
+	}
+	if e.DailyUSD < 0 {
+		bad("embed.daily_usd", "%g is negative", e.DailyUSD)
+	}
 
 	if err := c.Cluster.Config().Validate(); err != nil {
 		bad("cluster", "%v", err)
@@ -826,6 +836,8 @@ func (e Embed) OpenAI(key string) *embed.OpenAI {
 		Timeout:    e.Timeout.D(),
 		FirstRetry: e.FirstRetry.D(),
 		MaxRetry:   e.MaxRetry.D(),
+		Price:      e.Price,
+		DailyUSD:   e.DailyUSD,
 	}
 }
 

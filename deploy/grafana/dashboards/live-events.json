@@ -336,8 +336,8 @@
     {
       "type": "gauge",
       "id": 7,
-      "title": "LLM spend, last 24 h",
-      "description": "Dollars spent on titles and event summaries over the last 24 h, at the configured prices. The cap (llm.daily_usd) is $1 per process per UTC day; this is a rolling 24 h, not the UTC day.",
+      "title": "Spend, last 24 h",
+      "description": "Dollars spent over the last 24 h, at the configured prices: LLM titles and event summaries (llm.prices) plus embeddings of posts and wiki pages (embed.price). A rolling 24 h, not the UTC day the LLM cap (llm.daily_usd, $1 per process) uses. Embeddings have no cap. Expected ~$1.05 a day; yellow at $1.50, red at $2.50.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -354,7 +354,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(embercast_llm_cost_usd_total[24h]))",
+          "expr": "sum(increase({__name__=~\"embercast_(llm|embed)_cost_usd_total\"}[24h]))",
           "legendFormat": "",
           "range": true,
           "instant": false,
@@ -373,16 +373,16 @@
               },
               {
                 "color": "yellow",
-                "value": 1
+                "value": 1.5
               },
               {
                 "color": "red",
-                "value": 1.5
+                "value": 2.5
               }
             ]
           },
           "min": 0,
-          "max": 2,
+          "max": 3,
           "decimals": 3
         },
         "overrides": []
@@ -867,7 +867,7 @@
       "type": "timeseries",
       "id": 16,
       "title": "Spend per hour, by job",
-      "description": "title: cluster titles (cluster). event: event summaries (match).",
+      "description": "LLM title: cluster titles. LLM event: event summaries. Embeddings: posts (work embed) and wiki pages (work match).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -885,11 +885,23 @@
             "uid": "prometheus"
           },
           "expr": "sum by (llm_job) (increase(embercast_llm_cost_usd_total[1h]))",
-          "legendFormat": "{{llm_job}}",
+          "legendFormat": "LLM {{llm_job}}",
           "range": true,
           "instant": false,
           "interval": "1h",
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (component) (increase(embercast_embed_cost_usd_total[1h]))",
+          "legendFormat": "embeddings: {{component}}",
+          "range": true,
+          "instant": false,
+          "interval": "1h",
+          "refId": "B"
         }
       ],
       "fieldConfig": {

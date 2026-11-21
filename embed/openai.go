@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/jrniemiec/embercast/internal/elog"
@@ -22,7 +23,13 @@ const (
 	DefaultTimeout    = time.Minute
 	DefaultFirstRetry = time.Second
 	DefaultMaxRetry   = time.Minute
+	DefaultPrice      = 0.02 // dollars per million tokens, text-embedding-3-small list price 2026-11
+	DefaultDailyUSD   = 3.0  // ~3 times the measured ~$0.95 a day for work embed
 )
+
+// ErrBudget is returned, and no call made, once the UTC day's spend has
+// reached DailyUSD. Spend resets at midnight UTC, and at a restart.
+var ErrBudget = errors.New("embed: daily budget reached")
 
 // OpenAI calls OpenAI's embeddings endpoint. Retryable failures (rate
 // limits, 5xx, network errors, timeouts) are retried with backoff for as long
@@ -37,8 +44,50 @@ type OpenAI struct {
 	Timeout    time.Duration // one request
 	FirstRetry time.Duration // doubles up to MaxRetry
 	MaxRetry   time.Duration
+	Price      float64 // dollars per million tokens, for embercast_embed_cost_usd_total
+	DailyUSD   float64 // spend cap per UTC day; 0: no cap
 
 	HTTP *http.Client // nil: http.DefaultClient
+
+	mu     sync.Mutex
+	day    string           // the UTC day spent is for
+	spent  float64          // dollars, today
+	warned bool             // MsgEmbedBudget logged today
+	now    func() time.Time // time.Now; tests replace it
+}
+
+// overBudget reports whether today's spend has reached DailyUSD, logging it
+// once a day, and starts a new day's spend at midnight UTC.
+func (o *OpenAI) overBudget() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	now := time.Now
+	if o.now != nil {
+		now = o.now
+	}
+	if d := now().UTC().Format(time.DateOnly); d != o.day {
+		o.day, o.spent, o.warned = d, 0, false
+	}
+	reached := o.DailyUSD > 0 && o.spent >= o.DailyUSD
+	v := 0.0
+	if reached {
+		v = 1
+		if !o.warned {
+			o.warned = true
+			elog.Warn(elog.MsgEmbedBudget, elog.Model, o.Model, "daily_usd", o.DailyUSD, "spent_usd", o.spent)
+		}
+	}
+	budgetReached.WithLabelValues(o.Model).Set(v)
+	return reached
+}
+
+// spend adds a call's cost to today's spend and to the cost metric.
+func (o *OpenAI) spend(tokens int) {
+	cost := float64(tokens) * o.Price / 1e6
+	o.mu.Lock()
+	o.spent += cost
+	o.mu.Unlock()
+	costTotal.WithLabelValues(o.Model).Add(cost)
 }
 
 // apiError is a reply other than 200.
@@ -55,12 +104,17 @@ func (e *apiError) retryable() bool {
 }
 
 // Embed returns one vector per text, in order, and the tokens OpenAI billed.
-// Texts must not be empty: OpenAI rejects an empty input.
+// Texts must not be empty: OpenAI rejects an empty input. Once today's spend
+// has reached DailyUSD it returns ErrBudget without calling.
 func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
+	if o.overBudget() {
+		return nil, 0, ErrBudget
+	}
 	wait := o.FirstRetry
 	for {
 		vecs, tokens, err := o.call(ctx, texts)
 		if err == nil {
+			o.spend(tokens)
 			return vecs, tokens, nil
 		}
 		if ctx.Err() == nil {

@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
 // fakeOpenAI answers like the embeddings endpoint: text i gets vector
@@ -90,5 +92,37 @@ func TestOpenAIStopsRetryingWhenCancelled(t *testing.T) {
 	defer cancel()
 	if _, _, err := o.Embed(ctx, []string{"a"}); err == nil {
 		t.Fatal("no error after cancel")
+	}
+}
+
+func TestOpenAICountsCost(t *testing.T) {
+	o, _ := fakeOpenAI(t, func(int) int { return 0 })
+	o.Model, o.Price = "m", 2 // $2 per million tokens; the fake bills 7 tokens a call
+	before := testutil.ToFloat64(costTotal.WithLabelValues("m"))
+	if _, _, err := o.Embed(context.Background(), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.ToFloat64(costTotal.WithLabelValues("m")) - before; got != 14e-6 {
+		t.Errorf("cost = %g, want 14e-6", got)
+	}
+}
+
+func TestOpenAIStopsAtDailyBudget(t *testing.T) {
+	o, calls := fakeOpenAI(t, func(int) int { return 0 })
+	day := time.Date(2026, 11, 20, 23, 0, 0, 0, time.UTC)
+	o.Price, o.DailyUSD = 1e6, 10 // $1 a token; the fake bills 7 tokens a call
+	o.now = func() time.Time { return day }
+	ctx := context.Background()
+	for i, want := range []error{nil, nil, ErrBudget} { // $7, $14: the third call is refused
+		if _, _, err := o.Embed(ctx, []string{"a"}); err != want {
+			t.Fatalf("call %d: err = %v, want %v", i+1, err, want)
+		}
+	}
+	if calls.Load() != 2 {
+		t.Errorf("calls = %d, want 2", calls.Load())
+	}
+	day = day.Add(2 * time.Hour) // past midnight UTC: a new day's spend
+	if _, _, err := o.Embed(ctx, []string{"a"}); err != nil {
+		t.Errorf("next day: err = %v", err)
 	}
 }

@@ -27,6 +27,8 @@ something needs a look, until Ctrl-C:
   - any ERROR line
   - "source resumed" at WARN: a reader lost part of its stream
   - "llm budget reached": no titles until midnight UTC
+  - "embedding budget reached": embed pauses, match uses words only, until
+    midnight UTC
   - "cluster title failed"
   - %d or more "source reconnecting" within %s: a source may be stalled
   - a worker that wrote stats lines and then nothing for %s: crashed, hung,

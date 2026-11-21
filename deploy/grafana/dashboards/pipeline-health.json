@@ -1008,8 +1008,8 @@
     {
       "type": "stat",
       "id": 17,
-      "title": "LLM budget reached",
-      "description": "Yes while today's spend is at the daily cap; LLM calls are refused until midnight UTC.",
+      "title": "Budget reached",
+      "description": "Yes while today's spend is at the daily cap, until midnight UTC. LLM (llm.daily_usd): no titles or summaries. Embeddings (embed.daily_usd): work embed pauses, work match uses words only.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1027,10 +1027,21 @@
             "uid": "prometheus"
           },
           "expr": "max by (component) (embercast_llm_budget_reached)",
-          "legendFormat": "{{component}}",
+          "legendFormat": "LLM: {{component}}",
           "range": true,
           "instant": false,
           "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (component) (embercast_embed_budget_reached)",
+          "legendFormat": "embed: {{component}}",
+          "range": true,
+          "instant": false,
+          "refId": "B"
         }
       ],
       "fieldConfig": {

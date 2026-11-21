@@ -115,6 +115,17 @@
     // behind and catches up. A bad key or request stops it.
     "first_retry": "1s",
     "max_retry": "1m0s",
+    // Dollars per million tokens, for embercast_embed_cost_usd_total (work
+    // embed and work match's page embeddings) and the cap below.
+    // text-embedding-3-small list price 2026-11, to check on the provider's
+    // pricing page.
+    "price": 0.02,
+    // Budget, per process. Once today's (UTC) spend reaches daily_usd no
+    // embedding call is made until midnight UTC: work embed pauses without
+    // committing (posts wait in Kafka, caught up after midnight, no new
+    // clusters meanwhile); work match matches pages by their words only.
+    // Spend is kept in memory, so a restart resets it. 0 turns it off.
+    "daily_usd": 3,       // ~3 times the measured ~$0.95 a day
   },
 
   // work cluster: groups post vectors into clusters and marks the rising ones.

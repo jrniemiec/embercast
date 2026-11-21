@@ -31,6 +31,14 @@ var (
 		Name: "embercast_embed_tokens_total",
 		Help: "Tokens the model billed.",
 	}, []string{"model"})
+	costTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "embercast_embed_cost_usd_total",
+		Help: "Dollars the model billed, at the configured price. Counted per call, so work match's page embeddings count too.",
+	}, []string{"model"})
+	budgetReached = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "embercast_embed_budget_reached",
+		Help: "1 while today's embedding spend is at the daily cap: no embedding call until midnight UTC.",
+	}, []string{"model"})
 	apiErrorsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "embercast_embed_api_errors_total",
 		Help: "Failed calls to the model, retried or not.",
@@ -43,7 +51,7 @@ var (
 )
 
 func init() {
-	metrics.Register(postsTotal, shortTotal, reusedTotal, embeddedTotal, apiCallsTotal, tokensTotal, apiErrorsTotal, batchDuration)
+	metrics.Register(postsTotal, shortTotal, reusedTotal, embeddedTotal, apiCallsTotal, tokensTotal, costTotal, budgetReached, apiErrorsTotal, batchDuration)
 }
 
 // count adds one Embed call's stats to the metrics.

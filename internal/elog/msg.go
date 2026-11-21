@@ -80,7 +80,8 @@ const (
 	MsgLLMInvalid    = "llm reply failed validation"
 	MsgLLMCached     = "llm reply served from cache"
 	MsgBudgetReached = "llm budget reached"
-	MsgAlertSent     = "alert sent" // embercast watch: carries component_alerted and text
+	MsgEmbedBudget   = "embedding budget reached" // no embedding call until midnight UTC; carries daily_usd, spent_usd
+	MsgAlertSent     = "alert sent"               // embercast watch: carries component_alerted and text
 
 	// Web.
 	MsgServing          = "web serving"       // carries addr

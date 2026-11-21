@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -140,6 +141,14 @@ func workEmbed(args []string, cfg config.Config) error {
 				posts = append(posts, p)
 			}
 			vecs, pst, err := em.Embed(ctx, posts)
+			for errors.Is(err, embed.ErrBudget) {
+				// Hold the poll uncommitted until midnight UTC: the posts are
+				// embedded then, and the backlog behind them caught up.
+				if err := sleepUntilNextUTCDay(ctx); err != nil {
+					return err
+				}
+				vecs, pst, err = em.Embed(ctx, posts)
+			}
 			if err != nil {
 				return err
 			}
@@ -185,4 +194,15 @@ func commitLast(c *bus.Consumer, recs []bus.Record, timeout time.Duration) error
 		}
 	}
 	return nil
+}
+
+// sleepUntilNextUTCDay waits until just after midnight UTC, or until ctx ends.
+func sleepUntilNextUTCDay(ctx context.Context) error {
+	next := time.Now().UTC().Truncate(24 * time.Hour).Add(24*time.Hour + time.Second)
+	select {
+	case <-time.After(time.Until(next)):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

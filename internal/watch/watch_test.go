@@ -22,6 +22,7 @@ func TestLineAlerts(t *testing.T) {
 		{"lost data", line("WARN", "source resumed", `,"gap":"2s","lost":"55s"`), "resumed after 2s, lost 55s of the stream"},
 		{"resumed fine", line("INFO", "source resumed", `,"gap":"1s","lost":"0s"`), ""},
 		{"budget", line("WARN", "llm budget reached", ""), "LLM budget reached: no titles until midnight UTC"},
+		{"embed budget", line("WARN", "embedding budget reached", ""), "Embedding budget reached: no embeddings until midnight UTC"},
 		{"stats", line("INFO", "stats", ""), ""},
 		{"not json", []byte("panic: boom"), ""},
 	}

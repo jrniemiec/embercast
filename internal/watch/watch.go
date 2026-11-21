@@ -98,6 +98,8 @@ func (w *Watcher) Line(file string, line []byte, now time.Time) []Alert {
 		a = &Alert{Key: "error " + e.Component + " " + e.Msg, Text: fmt.Sprintf("error: %s %s", e.Msg, e.Err), Sound: true}
 	case e.Msg == elog.MsgBudgetReached:
 		a = &Alert{Key: "budget " + e.Component, Text: "LLM budget reached: no titles until midnight UTC", Sound: true}
+	case e.Msg == elog.MsgEmbedBudget:
+		a = &Alert{Key: "embed budget " + e.Component, Text: "Embedding budget reached: no embeddings until midnight UTC", Sound: true}
 	case e.Msg == elog.MsgResumed && e.Level == "WARN":
 		a = &Alert{Key: "lost " + e.Component, Text: fmt.Sprintf("resumed after %s, lost %s of the stream", e.Gap, e.Lost), Sound: true}
 	case e.Msg == elog.MsgTitleFailed:
