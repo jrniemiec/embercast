@@ -1,0 +1,18 @@
+# Grafana's data source, as code. make grafana-config points the brew Grafana
+# at deploy/grafana/provisioning, so this is loaded on every start.
+#
+# The fixed uid is what the dashboard JSON files name; do not change it.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://127.0.0.1:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # Matches scrape_interval in deploy/prometheus/prometheus.yml; Grafana
+      # uses it as the smallest step and for $__rate_interval.
+      timeInterval: 15s

@@ -33,3 +33,5 @@ dist/
 *.db
 *.db-wal
 *.db-shm
+# Written by make grafana-config: the dashboard path is absolute.
+deploy/grafana/provisioning/dashboards/embercast.yml

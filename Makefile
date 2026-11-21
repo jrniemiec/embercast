@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -53,6 +53,30 @@ NODE_ARGS ?= $(shell brew --prefix)/etc/node_exporter.args
 node-exporter-config:
 	echo '--web.listen-address=127.0.0.1:9100' > $(NODE_ARGS)
 	brew services restart node_exporter
+
+# Point the brew Grafana at deploy/grafana/provisioning (data source and
+# dashboard loader) and restart it. The loader needs an absolute path, so it
+# is written here, not kept in git. Run once after install-services, and
+# again after moving the repo.
+GRAFANA_INI ?= $(shell brew --prefix)/etc/grafana/grafana.ini
+GRAFANA_DASHBOARDS := deploy/grafana/provisioning/dashboards/embercast.yml
+grafana-config:
+	@[ -f $(GRAFANA_INI).orig ] || cp $(GRAFANA_INI) $(GRAFANA_INI).orig
+	@mkdir -p deploy/grafana/provisioning/plugins deploy/grafana/provisioning/alerting
+	sed -i '' 's|^;*provisioning = .*|provisioning = $(CURDIR)/deploy/grafana/provisioning|' $(GRAFANA_INI)
+	@printf '%s\n' \
+		'# Written by make grafana-config; do not edit.' \
+		'apiVersion: 1' \
+		'providers:' \
+		'  - name: embercast' \
+		'    folder: embercast' \
+		'    type: file' \
+		'    allowUiUpdates: true' \
+		'    updateIntervalSeconds: 30' \
+		'    options:' \
+		'      path: $(CURDIR)/deploy/grafana/dashboards' \
+		> $(GRAFANA_DASHBOARDS)
+	brew services restart grafana
 
 # The 11 long-running processes, in the background (deploy/procs.sh):
 # make start, make stop P=match, make restart P=match, make status.
