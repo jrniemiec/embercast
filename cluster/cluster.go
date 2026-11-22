@@ -40,6 +40,7 @@ type Label struct {
 	Kind        string
 	Keywords    []string
 	Entities    []string
+	Model       string // the LLM that wrote it: "ollama:qwen3:8b"
 }
 
 // Sample is one example post.

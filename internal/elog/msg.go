@@ -97,8 +97,8 @@ const (
 	MsgTempRemoved   = "archive temp files removed"
 	MsgCompacted     = "archive compacted"
 	MsgEvalDone      = "eval finished"
-	MsgBenchModel    = "bench model scored"  // embercast bench embed: one model; carries model and its measures
-	MsgBenchFailed   = "bench model failed"  // the model's server is down or a call failed; the run goes on
+	MsgBenchModel    = "bench model scored"   // embercast bench embed: one model; carries model and its measures
+	MsgBenchFailed   = "bench model failed"   // the model's server is down or a call failed; the run goes on
 	MsgBenchCached   = "bench vectors reused" // vectors from an earlier run's file; carries path
 )
 

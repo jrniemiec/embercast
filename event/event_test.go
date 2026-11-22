@@ -1,6 +1,7 @@
 package event
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -113,5 +114,23 @@ func TestIDStable(t *testing.T) {
 	c := NewID(wikiSpike(t0.Add(48*time.Hour), true))
 	if a != b || a == c || len(a) != 13 {
 		t.Errorf("ids %s %s %s", a, b, c)
+	}
+}
+
+// SetSummary records the model; the field survives a JSON round trip, as the
+// compacted events topic needs.
+func TestSetSummaryModel(t *testing.T) {
+	var e Event
+	e.SetSummary("Headline", "What happened.", "ollama:qwen3:8b", true, t0)
+	if e.SummaryModel != "ollama:qwen3:8b" || !e.SummarizedAt.Equal(t0) || !e.Mixed {
+		t.Fatalf("event %+v", e)
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Event
+	if err := json.Unmarshal(b, &back); err != nil || back.SummaryModel != e.SummaryModel {
+		t.Fatalf("round trip: %q, %v", back.SummaryModel, err)
 	}
 }

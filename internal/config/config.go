@@ -253,27 +253,38 @@ func (w Wikiwatch) Config() wikiwatch.Config {
 // Classify configures the LLM calls. The API key is not here: it comes from
 // the provider's environment variable (KeyEnv), so the file can be shared.
 type Classify struct {
-	Provider string   `json:"provider"` // openai | anthropic
+	Provider string   `json:"provider"` // openai | anthropic | ollama
 	Model    string   `json:"model"`    //
 	Timeout  Duration `json:"timeout"`  // one call
 	Tries    int      `json:"tries"`    // calls per job: a failed call or an invalid reply is asked again
+
+	// Ollama only.
+	Host       string `json:"host"`        // its API; "": http://localhost:11434
+	NumCtx     int    `json:"num_ctx"`     // context window in tokens; 0: Ollama's default
+	Think      bool   `json:"think"`       // thinking mode (qwen3): better answers, much slower
+	NoTruncate bool   `json:"no_truncate"` // a prompt longer than num_ctx is an error, not cut from the start
 
 	DailyUSD  float64                   `json:"daily_usd"`  // no calls once today's (UTC) spend reaches this; 0: no cap
 	PerMinute int                       `json:"per_minute"` // calls per minute; a call over it waits; 0: no limit
 	Prices    map[string]classify.Price `json:"prices"`     // by model name, dollars per million tokens; the cap needs Model's
 }
 
-// KeyEnv names the environment variable that holds c.Provider's API key.
+// KeyEnv names the environment variable that holds c.Provider's API key;
+// "" for ollama, which needs none.
 func (c Classify) KeyEnv() string {
-	if c.Provider == "anthropic" {
+	switch c.Provider {
+	case "anthropic":
 		return "ANTHROPIC_API_KEY"
+	case "ollama":
+		return ""
 	}
 	return "OPENAI_API_KEY"
 }
 
 // Classifier returns the classifier c describes, with key.
 func (c Classify) Classifier(key string) (*classify.Classifier, error) {
-	p, err := llm.New(llm.ProviderConfig{Provider: c.Provider, Model: c.Model, APIKey: key, Timeout: c.Timeout.D()})
+	p, err := llm.New(llm.ProviderConfig{Provider: c.Provider, Model: c.Model, APIKey: key, Timeout: c.Timeout.D(),
+		Host: c.Host, NumCtx: c.NumCtx, Think: c.Think, NoTruncate: c.NoTruncate})
 	if err != nil {
 		return nil, err
 	}
@@ -503,6 +514,9 @@ func Default() Config {
 			Model:    classify.DefaultModel,
 			Timeout:  Duration(classify.DefaultTimeout),
 			Tries:    classify.DefaultTries,
+
+			NumCtx:     classify.DefaultNumCtx,
+			NoTruncate: true,
 
 			DailyUSD:  classify.DefaultDailyUSD,
 			PerMinute: classify.DefaultPerMinute,
@@ -792,8 +806,11 @@ func (c Config) Validate() error {
 	}
 
 	k := c.Classify
-	if k.Provider != "openai" && k.Provider != "anthropic" {
-		bad("classify.provider", "%q is not openai|anthropic", k.Provider)
+	if k.Provider != "openai" && k.Provider != "anthropic" && k.Provider != "ollama" {
+		bad("classify.provider", "%q is not openai|anthropic|ollama", k.Provider)
+	}
+	if k.NumCtx < 0 {
+		bad("classify.num_ctx", "%d is negative", k.NumCtx)
 	}
 	if k.Model == "" {
 		bad("classify.model", "empty")
@@ -819,8 +836,9 @@ func (c Config) Validate() error {
 			bad("classify.prices", "%s has a negative price", m)
 		}
 	}
-	// Without the model's price the spend stays 0 and the cap never holds.
-	if p, ok := k.Prices[k.Model]; k.DailyUSD > 0 && (!ok || p.In+p.Out == 0) {
+	// Without the model's price the spend stays 0 and the cap never holds. A
+	// local model costs nothing, so there is nothing to cap.
+	if p, ok := k.Prices[k.Model]; k.Provider != "ollama" && k.DailyUSD > 0 && (!ok || p.In+p.Out == 0) {
 		bad("classify.prices", "no price for model %q, so daily_usd cannot be enforced: add it, or set daily_usd to 0", k.Model)
 	}
 	return errors.Join(errs...)

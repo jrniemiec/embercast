@@ -163,14 +163,20 @@
 
   // The LLM calls: work cluster labels each rising cluster with a title,
   // category, kind (news, live_event, discussion, meme, spam, ...), keywords and
-  // entities. The API key comes from OPENAI_API_KEY or ANTHROPIC_API_KEY,
-  // by provider, never from this file.
+  // entities; work match writes each event's headline and summary. The API
+  // key comes from OPENAI_API_KEY or ANTHROPIC_API_KEY, by provider, never
+  // from this file; ollama needs none.
   "classify": {
-    "provider": "openai", // openai | anthropic
+    "provider": "openai", // openai | anthropic | ollama (local, no key, no price: daily_usd does not apply)
     "model": "gpt-4o-mini",
     "timeout": "30s",     // one call
     "tries": 2,           // calls per cluster: a failed call or an invalid reply is asked again
-    // Budget, per process. Once today's (UTC) spend reaches daily_usd no
+    // Ollama only (provider "ollama"); ignored by the others.
+    "host": "",           // Ollama's API; "": http://localhost:11434
+    "num_ctx": 4096,      // context window in tokens; the longest input is ~1,500 with the prompt; 0: Ollama's default
+    "think": false,       // thinking mode (qwen3): better answers, much slower
+    "no_truncate": true,  // a prompt longer than num_ctx is an error, not cut from the start
+    // Budget, per process (openai, anthropic; ollama has no price). Once today's (UTC) spend reaches daily_usd no
     // call is made until midnight UTC: clusters go out untitled, "llm budget
     // reached" is logged once. Spend is kept in memory, so a restart resets
     // it. 0 turns a limit off.

@@ -171,9 +171,13 @@ func (r *matchRun) summarized(res summaryRes) error {
 	r.st.summarized++
 	matchSummaries.WithLabelValues("ok").Inc()
 	old := e.Title
-	e.SetSummary(res.reply.Title, res.reply.Summary, res.reply.Mixed, r.clock)
+	model := ""
+	if len(res.calls) > 0 {
+		model = res.calls[len(res.calls)-1].Model // the call whose reply was accepted
+	}
+	e.SetSummary(res.reply.Title, res.reply.Summary, model, res.reply.Mixed, r.clock)
 	r.log.Info(elog.MsgEventSummarized, elog.Event, e.ID, elog.Title, e.Title, "old_title", old, "summary", e.Summary,
-		"mixed", e.Mixed, "sightings", res.n, elog.State, e.State, "prompt", classify.EventPrompt,
+		"mixed", e.Mixed, "sightings", res.n, elog.State, e.State, elog.Model, model, "prompt", classify.EventPrompt,
 		"tokens_in", in, "tokens_out", out)
 	return r.publish(e)
 }

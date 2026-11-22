@@ -20,6 +20,7 @@ const (
 	DefaultModel    = "gpt-4o-mini"
 	DefaultTimeout  = 30 * time.Second
 	DefaultTries    = 2
+	DefaultNumCtx   = 4096 // Ollama only; the longest input is ~1,500 tokens with the prompt
 )
 
 // Classifier makes classify's calls to one model. It is safe for concurrent

@@ -44,6 +44,20 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+// A labelled cluster's snapshot names the model that wrote the label.
+func TestSnapshotTitleModel(t *testing.T) {
+	r := rand.New(rand.NewPCG(13, 14))
+	s := NewSet(DefaultConfig())
+	c, _ := assign(t, s, post(r, 0, "a", t0), t0)
+	if m := Snapshot(Update{Cluster: c}); m.TitleModel != "" {
+		t.Fatalf("untitled: title_model %q", m.TitleModel)
+	}
+	c.Label = Label{Title: "t", Model: "ollama:qwen3:8b"}
+	if m := Snapshot(Update{Cluster: c}); m.Title != "t" || m.TitleModel != "ollama:qwen3:8b" {
+		t.Fatalf("titled: %q, %q", m.Title, m.TitleModel)
+	}
+}
+
 func TestPublishStopsAtError(t *testing.T) {
 	c := &Cluster{ID: "c1"}
 	ups := []Update{{Cluster: c}, {Cluster: c}}

@@ -106,3 +106,25 @@ func TestSourceCarriesEveryField(t *testing.T) {
 		}
 	}
 }
+
+// Ollama needs no key and no price: a local model costs nothing to cap.
+func TestClassifyOllama(t *testing.T) {
+	c := Default()
+	c.Classify.Provider, c.Classify.Model = "ollama", "qwen3:8b"
+	if err := c.Validate(); err != nil {
+		t.Fatalf("Validate = %v", err)
+	}
+	if env := c.Classify.KeyEnv(); env != "" {
+		t.Errorf("KeyEnv = %q", env)
+	}
+	if _, err := c.Classify.Classifier(""); err != nil {
+		t.Errorf("Classifier = %v", err)
+	}
+	c.Classify.Provider, c.Classify.NumCtx = "llama", -1
+	err := c.Validate()
+	for _, key := range []string{"classify.provider", "classify.num_ctx"} {
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("Validate error %v does not mention %s", err, key)
+		}
+	}
+}

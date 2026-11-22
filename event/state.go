@@ -201,8 +201,8 @@ func bestSocial(ss []Sighting) *Sighting {
 	return b
 }
 
-// SetSummary sets the headline and summary the LLM wrote from all of e's
+// SetSummary sets the headline and summary model wrote from all of e's
 // sightings at now. They stay until the next SetSummary.
-func (e *Event) SetSummary(title, summary string, mixed bool, now time.Time) {
-	e.Title, e.Summary, e.Mixed, e.SummarizedAt, e.UpdatedAt = title, summary, mixed, now, now
+func (e *Event) SetSummary(title, summary, model string, mixed bool, now time.Time) {
+	e.Title, e.Summary, e.SummaryModel, e.Mixed, e.SummarizedAt, e.UpdatedAt = title, summary, model, mixed, now, now
 }

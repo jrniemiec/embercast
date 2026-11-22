@@ -121,7 +121,7 @@ func workMatch(args []string, cfg config.Config) error {
 	if *summarize {
 		env := cfg.Classify.KeyEnv()
 		ckey := os.Getenv(env)
-		if ckey == "" {
+		if env != "" && ckey == "" { // ollama needs no key
 			return fmt.Errorf("work match: %s is not set (or run with -summarize=false)", env)
 		}
 		var err error

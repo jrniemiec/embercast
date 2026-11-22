@@ -119,6 +119,7 @@ type Event struct {
 
 	SummarizedAt time.Time `json:"summarized_at"` // when the LLM last wrote title and summary from all sightings; zero: never
 	Mixed        bool      `json:"mixed"`         // the LLM found the sightings are about more than one story
+	SummaryModel string    `json:"summary_model"` // the model that wrote title and summary: "ollama:qwen3:8b"; empty: never summarized
 }
 
 // V is the current schema version of Event.

@@ -105,7 +105,7 @@ func workCluster(args []string, cfg config.Config) error {
 	if *title {
 		env := cfg.Classify.KeyEnv()
 		key := os.Getenv(env)
-		if key == "" {
+		if env != "" && key == "" { // ollama needs no key
 			return fmt.Errorf("work cluster: %s is not set (or run with -title=false)", env)
 		}
 		var err error
@@ -427,14 +427,14 @@ func (r *clusterRun) titled(res titleRes) error {
 		return nil
 	}
 	l := res.reply
-	c.Label = cluster.Label{Title: l.Title, Description: l.Description, Category: l.Category, Kind: l.Kind,
-		Keywords: l.Keywords, Entities: l.Entities}
-	r.st.titled++
-	clusterTitled.Inc()
 	model := ""
 	if len(res.calls) > 0 {
-		model = res.calls[0].Model
+		model = res.calls[len(res.calls)-1].Model // the call whose reply was accepted
 	}
+	c.Label = cluster.Label{Title: l.Title, Description: l.Description, Category: l.Category, Kind: l.Kind,
+		Keywords: l.Keywords, Entities: l.Entities, Model: model}
+	r.st.titled++
+	clusterTitled.Inc()
 	r.log.Info(elog.MsgClusterTitled, elog.Cluster, c.ID, "kind", l.Kind, elog.Title, l.Title, "description", l.Description,
 		elog.Category, l.Category,
 		"keywords", l.Keywords, "entities", l.Entities, elog.Reason, l.Reason, elog.Posts, c.Posts(),
@@ -444,7 +444,7 @@ func (r *clusterRun) titled(res titleRes) error {
 	if !ok {
 		return nil
 	}
-	m.Title, m.Description, m.Category, m.Kind = l.Title, l.Description, l.Category, l.Kind
+	m.Title, m.Description, m.Category, m.Kind, m.TitleModel = l.Title, l.Description, l.Category, l.Kind, model
 	m.Keywords, m.Entities = slices.Clone(l.Keywords), slices.Clone(l.Entities)
 	r.last[c.ID] = m
 	if err := r.sink.Write(m); err != nil {

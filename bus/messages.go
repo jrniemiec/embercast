@@ -162,6 +162,7 @@ type Cluster struct {
 	ID          string       `json:"id"`          //
 	Title       string       `json:"title"`       // from classify; empty until titled
 	Description string       `json:"description"` // from classify: one or two sentences; empty until titled
+	TitleModel  string       `json:"title_model"` // the model that wrote title and description: "ollama:qwen3:8b"; empty until titled
 	Category    string       `json:"category"`    // politics, tech, …
 	Kind        string       `json:"kind"`        // news, live_event, meme, spam, …: only news and live_event are stories
 	Keywords    []string     `json:"keywords"`    // for the match pre-filter

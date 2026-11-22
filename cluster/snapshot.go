@@ -23,6 +23,7 @@ func Snapshot(u Update) bus.Cluster {
 		ID:          c.ID,
 		Title:       c.Label.Title,
 		Description: c.Label.Description,
+		TitleModel:  c.Label.Model,
 		Category:    c.Label.Category,
 		Kind:        c.Label.Kind,
 		Keywords:    slices.Clone(c.Label.Keywords),
