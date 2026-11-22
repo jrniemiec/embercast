@@ -143,3 +143,20 @@ func TestParseTitleLongDescription(t *testing.T) {
 		t.Errorf("parseTitle: %v, %d runes", err, len([]rune(r.Description)))
 	}
 }
+
+// Replay validates as the job does: a title reply without a kind is asked
+// again; an unknown job makes no call.
+func TestReplay(t *testing.T) {
+	f := &fakeLLM{replies: []string{`{"title": "t", "category": "sports"}`, good}}
+	c := &Classifier{LLM: f, Timeout: time.Second, Tries: 2}
+	calls, err := c.Replay(context.Background(), "title", "recorded input")
+	if err != nil || len(calls) != 2 || calls[0].Err == "" || calls[1].Prompt != TitlePrompt {
+		t.Fatalf("calls = %+v, err = %v", calls, err)
+	}
+	if f.inputs[1] != "recorded input" {
+		t.Errorf("input = %q", f.inputs[1])
+	}
+	if _, err := c.Replay(context.Background(), "label", "x"); err == nil || len(f.inputs) != 2 {
+		t.Errorf("unknown job: err = %v, calls = %d", err, len(f.inputs))
+	}
+}

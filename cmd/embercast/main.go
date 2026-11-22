@@ -81,6 +81,10 @@ commands:
                 golden set local/bench/golden_set_embed.parquet: story
                 separation (AUC), nearest neighbours and speed. Reads files
                 only. embercast bench embed -h for its flags.
+  bench llm     Replay the recorded gpt-4o-mini calls in
+                local/bench/golden_set_llm.parquet against local LLMs
+                (Ollama): valid replies, latency, memory, and the answers
+                side by side. embercast bench llm -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.

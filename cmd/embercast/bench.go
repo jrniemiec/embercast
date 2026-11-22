@@ -59,13 +59,18 @@ examples:
   embercast bench embed -list
 `
 
-// benchCmd runs bench <embed>.
+// benchCmd runs bench <embed|llm>.
 func benchCmd(args []string, cfg config.Config) error {
-	if len(args) == 0 || args[0] != "embed" {
-		fmt.Fprint(os.Stderr, "usage: embercast bench embed [flags]\n")
-		return errors.New("bench: want embed")
+	if len(args) > 0 {
+		switch args[0] {
+		case "embed":
+			return benchEmbed(args[1:], cfg)
+		case "llm":
+			return benchLLM(args[1:], cfg)
+		}
 	}
-	return benchEmbed(args[1:], cfg)
+	fmt.Fprint(os.Stderr, "usage: embercast bench <embed|llm> [flags]\n")
+	return errors.New("bench: want embed or llm")
 }
 
 func benchEmbed(args []string, cfg config.Config) error {
