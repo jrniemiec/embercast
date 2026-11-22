@@ -142,7 +142,11 @@ func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 }
 
 func (o *OpenAI) call(ctx context.Context, texts []string) ([][]float32, int, error) {
-	body, err := json.Marshal(map[string]any{"model": o.Model, "input": texts, "dimensions": o.Dims})
+	in := map[string]any{"model": o.Model, "input": texts}
+	if o.Dims > 0 { // 0: the model's own size; local OpenAI-compatible servers need no dimensions
+		in["dimensions"] = o.Dims
+	}
+	body, err := json.Marshal(in)
 	if err != nil {
 		return nil, 0, err
 	}

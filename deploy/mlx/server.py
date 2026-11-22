@@ -4,7 +4,15 @@
 Used by the local-model benchmark (local/embercast-benchmark-local-llms.md).
 The request's "model" is a Hugging Face repo, e.g.
 mlx-community/Qwen3-Embedding-0.6B-4bit-DWQ; it downloads on first use and
-stays loaded. Requests are handled one at a time.
+stays loaded until a request names another model: one model is loaded at a
+time. Requests are handled one at a time.
+
+Memory, from MLX's own counters (GPU memory; macOS process figures do not
+show it reliably): "weights" is active memory right after loading, "peak" the
+highest active memory during any request for that model. MLX's buffer cache
+is cleared after every request, so the process holds the weights and little
+else between requests. Both are in GET /health and logged when a model is
+unloaded.
 
     local/mlx/bin/python deploy/mlx/server.py -port 8090
 
@@ -23,23 +31,45 @@ from mlx_embeddings import generate, load
 
 MAX_LENGTH = 512  # tokens per input; longer inputs are truncated
 
-models = {}  # hf repo -> (model, tokenizer)
+current = None  # the loaded model: dict with name, model, tokenizer, weights, peak, requests
+
+
+def gb(n):
+    return f"{n / 2**30:.2f} GB"
 
 
 def get_model(name):
-    if name not in models:
-        t = time.time()
-        models[name] = load(name)
-        log(f"loaded {name} in {time.time() - t:.1f}s")
-    return models[name]
+    global current
+    if current is not None and current["name"] == name:
+        return current
+    if current is not None:
+        log(f"unloaded {current['name']}: weights {gb(current['weights'])}, "
+            f"peak {gb(current['peak'])} over {current['requests']} requests")
+        current = None
+        mx.clear_cache()
+    t = time.time()
+    model, tokenizer = load(name)
+    mx.eval(model.parameters())
+    weights = mx.get_active_memory()
+    current = {"name": name, "model": model, "tokenizer": tokenizer,
+               "weights": weights, "peak": weights, "requests": 0}
+    log(f"loaded {name} in {time.time() - t:.1f}s, weights {gb(weights)}")
+    return current
 
 
 def embed(name, texts):
-    model, tokenizer = get_model(name)
-    out = generate(model, tokenizer, texts=texts, max_length=MAX_LENGTH)
-    vectors = out.text_embeds  # pooled and normalized
-    mx.eval(vectors)
-    return vectors.tolist()
+    m = get_model(name)
+    mx.reset_peak_memory()
+    try:
+        out = generate(m["model"], m["tokenizer"], texts=texts, max_length=MAX_LENGTH)
+        vectors = out.text_embeds  # pooled and normalized
+        mx.eval(vectors)
+        result = vectors.tolist()
+    finally:
+        m["peak"] = max(m["peak"], mx.get_peak_memory())
+        m["requests"] += 1
+        mx.clear_cache()
+    return result
 
 
 def log(msg):
@@ -49,7 +79,11 @@ def log(msg):
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
-            self.reply(200, {"status": "ok", "loaded": sorted(models)})
+            m = current or {}
+            self.reply(200, {"status": "ok", "loaded": m.get("name"),
+                             "weights_bytes": m.get("weights"), "peak_bytes": m.get("peak"),
+                             "requests": m.get("requests"),
+                             "cache_bytes": mx.get_cache_memory()})
         else:
             self.reply(404, {"error": {"message": "not found"}})
 

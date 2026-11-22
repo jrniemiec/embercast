@@ -77,6 +77,10 @@ commands:
   watch         Follow every log and show a macOS notification on errors,
                 lost stream data, the LLM budget, reconnect storms and
                 workers gone silent. embercast watch -h for its flags.
+  bench embed   Score embedding models (OpenAI, Ollama, MLX) against the
+                golden set local/bench/golden_set_embed.parquet: story
+                separation (AUC), nearest neighbours and speed. Reads files
+                only. embercast bench embed -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -426,6 +430,8 @@ func run(cmd string, args []string, cfg config.Config) error {
 		return runWatch(args, cfg)
 	case "web":
 		return runWeb(args, cfg)
+	case "bench":
+		return benchCmd(args, cfg)
 	case "eval", "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:

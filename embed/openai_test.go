@@ -126,3 +126,21 @@ func TestOpenAIStopsAtDailyBudget(t *testing.T) {
 		t.Errorf("next day: err = %v", err)
 	}
 }
+
+// Dims 0 sends no dimensions: local OpenAI-compatible servers (Ollama, MLX)
+// return the model's own size.
+func TestOpenAIOmitsZeroDims(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&body)
+		w.Write([]byte(`{"data":[{"index":0,"embedding":[1,0]}],"usage":{"total_tokens":0}}`))
+	}))
+	defer srv.Close()
+	o := &OpenAI{URL: srv.URL, Model: "m", Timeout: 5 * time.Second}
+	if _, _, err := o.Embed(context.Background(), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["dimensions"]; ok {
+		t.Errorf("request has dimensions: %v", body)
+	}
+}
