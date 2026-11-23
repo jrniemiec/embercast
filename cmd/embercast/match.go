@@ -96,6 +96,7 @@ func workMatch(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("work match", flag.ContinueOnError)
 	sinkName := fs.String("sink", "kafka", "where events go: kafka (the "+bus.TopicEvents+" topic) or stdout")
 	group := fs.String("group", bus.GroupMatch, "consumer group prefix; it never commits, so the name only labels the readers")
+	in := fs.String("in", bus.TopicClusters, "topic the clusters are read from (spikes always come from "+bus.TopicSpikes+")")
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
 	summarize := fs.Bool("summarize", true, "have the LLM write the headline and summary of events with several sightings (classify section)")
 	fs.Usage = func() {
@@ -113,7 +114,7 @@ func workMatch(args []string, cfg config.Config) error {
 		return fmt.Errorf("work match: -replay %s is negative", *replay)
 	}
 	key := os.Getenv("OPENAI_API_KEY")
-	if key == "" {
+	if key == "" && cfg.Embed.NeedsKey() {
 		return fmt.Errorf("work match: OPENAI_API_KEY is not set (spiking pages are embedded)")
 	}
 
@@ -159,7 +160,7 @@ func workMatch(args []string, cfg config.Config) error {
 
 	start := time.Now()
 	since := start.Add(-*replay)
-	topics := []string{bus.TopicClusters, bus.TopicSpikes}
+	topics := []string{*in, bus.TopicSpikes}
 	consumers := make(map[string]*bus.Consumer)
 	for _, topic := range topics {
 		c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group+"."+topic, topic, since, cfg.Kafka.FlushTimeout.D())
@@ -268,20 +269,23 @@ func (it matchItem) at() time.Time {
 	return it.spike.At
 }
 
-// decode turns a record of topic into an item; bad messages are logged and
-// counted.
+// decode turns a record of topic into an item: a spike from wiki.spikes, a
+// cluster from the other topic (-in). Bad messages are logged and counted,
+// among them a cluster whose centroid is not embed.dims long: it comes from
+// another embedding model, and comparing it with this model's page vectors
+// would be meaningless.
 func decode(rec bus.Record, topic string, r *matchRun) (matchItem, bool) {
 	var it matchItem
 	var err error
-	switch topic {
-	case bus.TopicClusters:
-		it.cluster = &bus.Cluster{}
-		err = json.Unmarshal(rec.Value, it.cluster)
-	case bus.TopicSpikes:
+	if topic == bus.TopicSpikes {
 		it.spike = &bus.Spike{}
 		err = json.Unmarshal(rec.Value, it.spike)
-	default:
-		err = fmt.Errorf("unexpected topic %q", topic)
+	} else {
+		it.cluster = &bus.Cluster{}
+		err = json.Unmarshal(rec.Value, it.cluster)
+		if n := len(it.cluster.Centroid); err == nil && n != r.emb.Dims {
+			err = fmt.Errorf("centroid has %d numbers, embed.dims is %d (another embedding model?)", n, r.emb.Dims)
+		}
 	}
 	if err != nil {
 		r.st.bad++

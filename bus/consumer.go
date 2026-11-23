@@ -55,9 +55,11 @@ func NewConsumer(brokers []string, group, topic string, latest bool, timeout tim
 	return newConsumer(brokers, group, topic, reset, timeout, revoked)
 }
 
-// NewConsumerSince is NewConsumer for a group that never commits: every
-// start reads from the first message published at or after since, by Kafka
-// record time. work cluster uses it to rebuild its state by replay.
+// NewConsumerSince is NewConsumer starting from the first message published
+// at or after since, by Kafka record time. For a group that never commits,
+// every start reads from there: work cluster uses it to rebuild its state by
+// replay. A group that commits starts there only until its first commit
+// (work embed -since).
 func NewConsumerSince(brokers []string, group, topic string, since time.Time, timeout time.Duration) (*Consumer, error) {
 	return newConsumer(brokers, group, topic, kgo.NewOffset().AfterMilli(since.UnixMilli()), timeout, func([]int32) {})
 }

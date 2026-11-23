@@ -203,6 +203,7 @@ type Embed struct {
 	URL         string   `json:"url"`         // the OpenAI embeddings endpoint
 	Model       string   `json:"model"`       //
 	Dims        int      `json:"dims"`        // numbers per vector; OpenAI shortens to this
+	Prefix      string   `json:"prefix"`      // put before every text; "" for OpenAI
 	Batch       int      `json:"batch"`       // texts per call
 	Concurrency int      `json:"concurrency"` // calls in flight
 	Seen        int      `json:"seen"`        // recent texts remembered, so a repeat costs nothing
@@ -844,6 +845,10 @@ func (c Config) Validate() error {
 	return errors.Join(errs...)
 }
 
+// NeedsKey reports whether e.URL is OpenAI's, which needs OPENAI_API_KEY; a
+// local OpenAI-compatible server (Ollama, MLX) needs none.
+func (e Embed) NeedsKey() bool { return strings.Contains(e.URL, "api.openai.com") }
+
 // OpenAI returns the client e describes, with key.
 func (e Embed) OpenAI(key string) *embed.OpenAI {
 	return &embed.OpenAI{
@@ -851,6 +856,7 @@ func (e Embed) OpenAI(key string) *embed.OpenAI {
 		Key:        key,
 		Model:      e.Model,
 		Dims:       e.Dims,
+		Prefix:     e.Prefix,
 		Timeout:    e.Timeout.D(),
 		FirstRetry: e.FirstRetry.D(),
 		MaxRetry:   e.MaxRetry.D(),

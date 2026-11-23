@@ -46,6 +46,7 @@ func runWeb(args []string, cfg config.Config) error {
 	wc := cfg.Web.Config()
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	addr := fs.String("addr", wc.Addr, "where the page is served (web.addr)")
+	in := fs.String("in", bus.TopicClusters, "topic the clusters are read from")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, bus.TopicEvents, wc.SeriesWindow, bus.TopicClusters, bus.TopicEdits,
 			bus.TopicLLMCalls, bus.TopicPosts)
@@ -79,7 +80,7 @@ func runWeb(args []string, cfg config.Config) error {
 			srv.ApplyEvent(e)
 			return nil
 		}},
-		{bus.TopicClusters, start.Add(-wc.SeriesWindow), true, func(b []byte) error {
+		{*in, start.Add(-wc.SeriesWindow), true, func(b []byte) error {
 			var c bus.Cluster
 			if err := json.Unmarshal(b, &c); err != nil {
 				return err

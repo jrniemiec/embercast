@@ -38,7 +38,8 @@ by Kafka are the poll's offsets committed: a crash re-embeds the poll, and
 the duplicates are removed downstream by URI. A rate limit, 5xx or network
 error is retried until it clears; a bad key or request stops work embed.
 
-The API key comes from the OPENAI_API_KEY environment variable. Cost is
+The API key comes from the OPENAI_API_KEY environment variable; a local
+OpenAI-compatible server (embed.url not OpenAI's) needs none. Cost is
 about $0.02 per million tokens; a post is about 35 tokens. The "stats" line
 every minute carries posts, tokens and calls.
 
@@ -52,6 +53,7 @@ examples:
   embercast work embed
   embercast work embed -sink=stdout -group embercast.embed.test | jq -c '{uri, text}'
   embercast work embed -from oldest
+  embercast -config local/config/embercast-nomic.jsonc work embed -in bsky.posts -out bsky.vectors.nomic -group embercast.embed.nomic -since 6h
   jq -c 'select(.msg == "stats")' local/logs/work-embed.jsonl
 `
 
@@ -59,9 +61,12 @@ examples:
 func workEmbed(args []string, cfg config.Config) error {
 	e := cfg.Embed
 	fs := flag.NewFlagSet("work embed", flag.ContinueOnError)
-	sinkName := fs.String("sink", "kafka", "where vectors go: kafka (the "+bus.TopicVectors+" topic) or stdout")
+	sinkName := fs.String("sink", "kafka", "where vectors go: kafka (the -out topic) or stdout")
+	in := fs.String("in", bus.TopicPosts, "topic the posts are read from")
+	out := fs.String("out", bus.TopicVectors, "topic the vectors go to (-sink=kafka)")
 	group := fs.String("group", bus.GroupEmbed, "consumer group; another name embeds the topic again without moving the real group's offsets")
-	from := fs.String("from", "latest", "where a group with no commits starts: latest (new posts only) or oldest (everything still in "+bus.TopicPosts+")")
+	from := fs.String("from", "latest", "where a group with no commits starts: latest (new posts only) or oldest (everything still in -in)")
+	back := fs.Duration("since", 0, "where a group with no commits starts: this long back, by record time; overrides -from")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, embedUsage, bus.TopicPosts, bus.TopicVectors, e.Dims, e.Model,
 			e.MinRunes, e.Seen, e.Batch, e.Concurrency)
@@ -74,15 +79,18 @@ func workEmbed(args []string, cfg config.Config) error {
 	if *from != "latest" && *from != "oldest" {
 		return fmt.Errorf("work embed: -from %q: want latest or oldest", *from)
 	}
+	if *back < 0 {
+		return fmt.Errorf("work embed: -since %s is negative", *back)
+	}
 	key := os.Getenv("OPENAI_API_KEY")
-	if key == "" {
+	if key == "" && e.NeedsKey() {
 		return fmt.Errorf("work embed: OPENAI_API_KEY is not set")
 	}
 
 	var sink source.Sink
 	switch *sinkName {
 	case "kafka":
-		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicVectors, cfg.Kafka.FlushTimeout.D())
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, *out, cfg.Kafka.FlushTimeout.D())
 		if err != nil {
 			return err
 		}
@@ -100,14 +108,20 @@ func workEmbed(args []string, cfg config.Config) error {
 	timeout := cfg.Kafka.FlushTimeout.D()
 	// Every poll is finished and committed before the next, so a revoked
 	// partition has nothing pending to drop.
-	c, err := bus.NewConsumer(cfg.Kafka.Brokers, *group, bus.TopicPosts, *from == "latest", timeout, func([]int32) {})
+	var c *bus.Consumer
+	var err error
+	if *back > 0 {
+		c, err = bus.NewConsumerSince(cfg.Kafka.Brokers, *group, *in, time.Now().Add(-*back), timeout)
+	} else {
+		c, err = bus.NewConsumer(cfg.Kafka.Brokers, *group, *in, *from == "latest", timeout, func([]int32) {})
+	}
 	if err != nil {
 		return err
 	}
 	defer c.Close()
 
 	em := embed.NewEmbedder(e.OpenAI(key), e.Batch, e.Concurrency, e.Seen, e.MinRunes, e.MaxRunes)
-	log := elog.Default().With(elog.Topic, bus.TopicPosts, elog.Group, *group, elog.Model, e.Model)
+	log := elog.Default().With(elog.Topic, *in, elog.Group, *group, elog.Model, e.Model)
 
 	var st embed.Stats
 	bad, since := 0, time.Now()

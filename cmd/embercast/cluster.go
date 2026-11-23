@@ -73,6 +73,7 @@ const clusterExamples = `
 examples:
   embercast work cluster
   embercast work cluster -sink=stdout -replay 1h | jq -c '{id, posts, authors, burst, rising}'
+  embercast -config local/config/embercast-nomic.jsonc work cluster -in bsky.vectors.nomic -out bsky.clusters.nomic -group embercast.cluster.nomic
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
@@ -83,9 +84,11 @@ examples:
 func workCluster(args []string, cfg config.Config) error {
 	cc, bc := cfg.Cluster.Config(), cfg.Burst.Config()
 	fs := flag.NewFlagSet("work cluster", flag.ContinueOnError)
-	sinkName := fs.String("sink", "kafka", "where rising clusters go: kafka (the "+bus.TopicClusters+" topic) or stdout")
+	sinkName := fs.String("sink", "kafka", "where rising clusters go: kafka (the -out topic) or stdout")
+	in := fs.String("in", bus.TopicVectors, "topic the post vectors are read from")
+	out := fs.String("out", bus.TopicClusters, "topic the clusters go to (-sink=kafka)")
 	group := fs.String("group", bus.GroupCluster, "consumer group; it never commits, so the name only labels the reader")
-	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of "+bus.TopicVectors+" to read again at start (cluster.replay)")
+	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of -in to read again at start (cluster.replay)")
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage, bus.TopicVectors, bus.TopicClusters,
@@ -117,7 +120,7 @@ func workCluster(args []string, cfg config.Config) error {
 	var sink, calls source.Sink // calls: nil unless kafka and titling
 	switch *sinkName {
 	case "kafka":
-		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicClusters, cfg.Kafka.FlushTimeout.D())
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, *out, cfg.Kafka.FlushTimeout.D())
 		if err != nil {
 			return err
 		}
@@ -143,13 +146,13 @@ func workCluster(args []string, cfg config.Config) error {
 
 	start := time.Now()
 	since := start.Add(-*replay)
-	c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group, bus.TopicVectors, since, cfg.Kafka.FlushTimeout.D())
+	c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group, *in, since, cfg.Kafka.FlushTimeout.D())
 	if err != nil {
 		return err
 	}
 	defer c.Close()
 
-	log := elog.Default().With(elog.Topic, bus.TopicVectors, elog.Group, *group)
+	log := elog.Default().With(elog.Topic, *in, elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 
 	registerClusterMetrics()

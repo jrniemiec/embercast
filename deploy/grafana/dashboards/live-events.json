@@ -177,7 +177,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(embercast_cluster_rising)",
+          "expr": "sum(embercast_cluster_rising{job=\"embercast\"})",
           "legendFormat": "",
           "range": true,
           "instant": false,
@@ -511,7 +511,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(embercast_cluster_rising)",
+          "expr": "sum(embercast_cluster_rising{job=\"embercast\"})",
           "legendFormat": "rising clusters (bsky)",
           "range": true,
           "instant": false,
@@ -776,7 +776,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(embercast_cluster_titled_total[1h]))",
+          "expr": "sum(increase(embercast_cluster_titled_total{job=\"embercast\"}[1h]))",
           "legendFormat": "clusters titled",
           "range": true,
           "instant": false,
@@ -896,7 +896,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (component) (increase(embercast_embed_cost_usd_total[1h]))",
+          "expr": "sum by (component) (increase(embercast_embed_cost_usd_total{job=\"embercast\"}[1h]))",
           "legendFormat": "embeddings: {{component}}",
           "range": true,
           "instant": false,
@@ -1091,7 +1091,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(embercast_embed_tokens_total[1h]))",
+          "expr": "sum(increase(embercast_embed_tokens_total{job=\"embercast\"}[1h]))",
           "legendFormat": "embeddings",
           "range": true,
           "instant": false,

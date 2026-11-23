@@ -144,3 +144,63 @@ func TestOpenAIOmitsZeroDims(t *testing.T) {
 		t.Errorf("request has dimensions: %v", body)
 	}
 }
+
+// A local server (Ollama) gets the prefix before every text and no
+// Authorization header when there is no key.
+func TestOpenAIPrefixAndNoKey(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := r.Header.Get("Authorization"); h != "" {
+			t.Errorf("Authorization = %q, want none", h)
+		}
+		var req struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		got = req.Input
+		data := []map[string]any{}
+		for i := range req.Input {
+			data = append(data, map[string]any{"index": i, "embedding": []float32{1, 0}})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer srv.Close()
+	o := &OpenAI{URL: srv.URL, Model: "nomic-embed-text", Dims: 2, Prefix: "clustering: ", Timeout: 5 * time.Second}
+	texts := []string{"a", "b"}
+	if _, _, err := o.Embed(context.Background(), texts); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, "|") != "clustering: a|clustering: b" {
+		t.Errorf("input = %q", got)
+	}
+	if texts[0] != "a" {
+		t.Errorf("caller's texts changed: %q", texts)
+	}
+}
+
+// Ollama's 400 for a lost model runner is retried; another 400 is not.
+func TestOpenAIRetriesLostRunner(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch calls.Add(1) {
+		case 1:
+			http.Error(w, `{"error":{"message":"Post \"http://127.0.0.1:60618/tokenize\": dial tcp 127.0.0.1:60618: connect: connection reset by peer"}}`, 400)
+		case 2:
+			http.Error(w, `{"error":{"message":"Post \"http://127.0.0.1:60618/tokenize\": EOF"}}`, 400)
+		default:
+			json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"index": 0, "embedding": []float32{1, 0}}}})
+		}
+	}))
+	defer srv.Close()
+	o := &OpenAI{URL: srv.URL, Model: "m", Dims: 2, Timeout: 5 * time.Second, FirstRetry: time.Millisecond, MaxRetry: time.Millisecond}
+	if _, _, err := o.Embed(context.Background(), []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 3 {
+		t.Errorf("calls = %d, want 3", n)
+	}
+	bad := &apiError{status: 400, body: `{"error":"invalid input"}`}
+	if bad.retryable() {
+		t.Error("a plain 400 is retryable")
+	}
+}

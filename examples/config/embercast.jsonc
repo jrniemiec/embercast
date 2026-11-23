@@ -103,6 +103,9 @@
     "url": "https://api.openai.com/v1/embeddings",
     "model": "text-embedding-3-small",
     "dims": 512,        // numbers per vector; OpenAI shortens to this
+    // Put before every text, as some models' cards ask: "clustering: " for
+    // nomic-embed-text. "" for OpenAI.
+    "prefix": "",
     "batch": 128,       // texts per call; OpenAI takes up to 2048
     "concurrency": 4,   // calls in flight
     "seen": 20000,      // recent texts remembered (~2 KB each), so a repeat costs nothing

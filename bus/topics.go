@@ -19,6 +19,13 @@ const (
 	TopicLLMCalls = "llm.calls"     // LLMCall, from every process that calls an LLM
 )
 
+// The shadow chain for nomic-embed-text: work embed and work cluster run a
+// second time with -in/-out (local/embercast-embed-switch.md).
+const (
+	TopicVectorsNomic  = "bsky.vectors.nomic"  // Vector, from work embed with nomic-embed-text
+	TopicClustersNomic = "bsky.clusters.nomic" // Cluster, from work cluster on those vectors
+)
+
 // Spec describes how a topic is created. The starting values come from
 // SPEC section 5 and are tuned once real volume is known: raise Partitions
 // where a consumer cannot keep up, lower Retention where the disk fills.
@@ -63,6 +70,9 @@ var Specs = []Spec{
 	{TopicGdelt, 1, 1, 7 * 24 * time.Hour, false, "GDELT event ID", "read gdelt"},
 	{TopicClusters, 1, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster"},
 	{TopicSpikes, 1, 1, 7 * 24 * time.Hour, false, "page title", "work wikiwatch"},
+	// The nomic-embed-text shadow chain, kept as production's.
+	{TopicVectorsNomic, 6, 1, 24 * time.Hour, false, "author DID", "work embed -out"},
+	{TopicClustersNomic, 1, 1, 7 * 24 * time.Hour, false, "cluster ID", "work cluster -out"},
 	{TopicEvents, 1, 1, 30 * 24 * time.Hour, true, "event ID", "work match"},
 	// Kept a week: work archive copies it to llm_calls, which is kept forever.
 	{TopicLLMCalls, 1, 1, 7 * 24 * time.Hour, false, "what the call was about (cluster ID)", "work cluster"},

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +42,7 @@ type OpenAI struct {
 	Key        string
 	Model      string
 	Dims       int
+	Prefix     string        // put before every text, as some models' cards ask ("clustering: " for nomic-embed-text)
 	Timeout    time.Duration // one request
 	FirstRetry time.Duration // doubles up to MaxRetry
 	MaxRetry   time.Duration
@@ -100,7 +102,17 @@ type apiError struct {
 func (e *apiError) Error() string { return fmt.Sprintf("openai: %d: %s", e.status, e.body) }
 
 func (e *apiError) retryable() bool {
-	return e.status == http.StatusTooManyRequests || e.status >= 500
+	return e.status == http.StatusTooManyRequests || e.status >= 500 || e.runnerLost()
+}
+
+// runnerLost reports Ollama's 400 for a call whose model runner dropped the
+// connection: under parallel calls (or large batches) the runner resets or
+// crashes and Ollama restarts it, so the same call succeeds again. Seen on
+// Ollama 0.40.17: 400 Post "http://127.0.0.1:<port>/tokenize": dial tcp ...:
+// connection reset by peer; also reported as ...: EOF (ollama/ollama#6094).
+func (e *apiError) runnerLost() bool {
+	return e.status == http.StatusBadRequest &&
+		(strings.Contains(e.body, "connection reset by peer") || strings.Contains(e.body, `": EOF`))
 }
 
 // Embed returns one vector per text, in order, and the tokens OpenAI billed.
@@ -142,7 +154,14 @@ func (o *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, int, e
 }
 
 func (o *OpenAI) call(ctx context.Context, texts []string) ([][]float32, int, error) {
-	in := map[string]any{"model": o.Model, "input": texts}
+	input := texts
+	if o.Prefix != "" {
+		input = make([]string, len(texts))
+		for i, t := range texts {
+			input[i] = o.Prefix + t
+		}
+	}
+	in := map[string]any{"model": o.Model, "input": input}
 	if o.Dims > 0 { // 0: the model's own size; local OpenAI-compatible servers need no dimensions
 		in["dimensions"] = o.Dims
 	}
@@ -157,7 +176,9 @@ func (o *OpenAI) call(ctx context.Context, texts []string) ([][]float32, int, er
 		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+o.Key)
+	if o.Key != "" { // a local server needs none
+		req.Header.Set("Authorization", "Bearer "+o.Key)
+	}
 	cl := o.HTTP
 	if cl == nil {
 		cl = http.DefaultClient
