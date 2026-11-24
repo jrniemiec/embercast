@@ -80,7 +80,7 @@ func TestParseLevelRoundTrip(t *testing.T) {
 // what reaches the file while running.
 func TestInitAndSetLevel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.jsonl")
-	Init(path, "work cluster", "v0.1.0", LevelInfo, false, 1, 1, 1)
+	Init(path, "work cluster", "test", "v0.1.0", LevelInfo, false, 1, 1, 1)
 	defer func() { _ = writer.Close() }()
 
 	Debug("not written")
@@ -113,7 +113,7 @@ func TestInitAndSetLevel(t *testing.T) {
 
 func TestTraceSampling(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sample.jsonl")
-	Init(path, "work embed", "dev", LevelTrace, false, 1, 1, 1)
+	Init(path, "work embed", "test", "dev", LevelTrace, false, 1, 1, 1)
 	defer func() { _ = writer.Close() }()
 
 	traceSeen.Store(0)
@@ -136,7 +136,7 @@ func TestTraceSampling(t *testing.T) {
 
 func TestAutoOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "auto.jsonl")
-	Init(path, "web", "dev", LevelTrace, false, 1, 1, 1)
+	Init(path, "web", "test", "dev", LevelTrace, false, 1, 1, 1)
 	defer func() { _ = writer.Close() }()
 
 	stop := AutoOff(10*time.Millisecond, LevelInfo)

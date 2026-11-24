@@ -23,9 +23,10 @@ import (
 
 const matchUsage = `usage: embercast work match [flags]
 
-Turns rising clusters (%s) and spiking pages (%s) into events, and
-publishes every change to %s (-sink=kafka) or prints it (-sink=stdout),
-until Ctrl-C or SIGTERM.
+Turns rising clusters (-in) and spiking pages (-spikes) into events, and
+publishes every change to -out (-sink=kafka) or prints it (-sink=stdout),
+until Ctrl-C or SIGTERM. -in, -spikes and -group are required, and -out
+with -sink=kafka.
 
 Each titled cluster or spiking page is a sighting; untitled clusters are
 skipped, and so is a page's first message without its first lines (they
@@ -62,7 +63,8 @@ again (-replay, match.replay: open_window plus close_after, so a replay
 rebuilds every event still open), in event-time order, publishing nothing;
 then it publishes every event the replay touched once, closed ones
 included; reads the whole events topic and publishes closed every event
-still open there that the replay did not rebuild (a restart can rebuild a
+still open there that the replay did not rebuild (skipped with
+-sink=stdout and no -out) (a restart can rebuild a
 story under new IDs; logs "stale events closed"); logs "replay caught up",
 and goes live. Offsets are never
 committed. One copy runs at a time.
@@ -81,8 +83,8 @@ flags (defaults from the config):
 
 const matchExamples = `
 examples:
-  embercast work match
-  embercast work match -sink=stdout -replay 6h | jq -c '{id, state, title, families: [.sightings[].family]}'
+  embercast work match -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -out events -group embercast.match
+  embercast work match -env test -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -group embercast.match.test -sink=stdout -replay 6h -run-dir /tmp/run | jq -c '{id, state, title, families: [.sightings[].family]}'
   make -s kafka-tail TOPIC=events | jq -c '{id, state, title, rank}'
   jq -c 'select(.msg == "sighting matched" or .msg == "event opened") | {msg, source, title, event, reason, candidates}' local/logs/work-match.jsonl
 `
@@ -94,13 +96,15 @@ const candidatesLogged = 3
 func workMatch(args []string, cfg config.Config) error {
 	mc := cfg.Match.Config(cfg.Event)
 	fs := flag.NewFlagSet("work match", flag.ContinueOnError)
-	sinkName := fs.String("sink", "kafka", "where events go: kafka (the "+bus.TopicEvents+" topic) or stdout")
-	group := fs.String("group", bus.GroupMatch, "consumer group prefix; it never commits, so the name only labels the readers")
-	in := fs.String("in", bus.TopicClusters, "topic the clusters are read from (spikes always come from "+bus.TopicSpikes+")")
+	sinkName := fs.String("sink", "kafka", "where events go: kafka (the -out topic) or stdout")
+	group := fs.String("group", "", "consumer group prefix, e.g. "+bus.GroupMatch+"; it never commits, so the name only labels the readers (<prefix>.<topic>)")
+	in := fs.String("in", "", "topic the clusters are read from, e.g. "+bus.TopicClusters)
+	spikes := fs.String("spikes", "", "topic the spiking pages are read from, e.g. "+bus.TopicSpikes)
+	out := fs.String("out", "", "topic the events go to (-sink=kafka), e.g. "+bus.TopicEvents+"; also read at start to close stale events")
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
 	summarize := fs.Bool("summarize", true, "have the LLM write the headline and summary of events with several sightings (classify section)")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, matchUsage, bus.TopicClusters, bus.TopicSpikes, bus.TopicEvents, cfg.Embed.Model,
+		fmt.Fprintf(os.Stderr, matchUsage, cfg.Embed.Model,
 			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine,
 			cfg.Match.SummaryMinSightings, cfg.Match.SummaryAfter, cfg.Match.SummaryEvery.D(),
 			mc.MergeCosine, mc.PageMergeCosine, cfg.Match.Replay.D())
@@ -108,6 +112,15 @@ func workMatch(args []string, cfg config.Config) error {
 		fmt.Fprint(os.Stderr, matchExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("work match", fs, kafkaOut(*sinkName, "in", "spikes", "group")...); err != nil {
+		return err
+	}
+	if *in == *spikes {
+		return fmt.Errorf("work match: -in and -spikes are both %s", *in)
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	if *replay < 0 {
@@ -134,7 +147,7 @@ func workMatch(args []string, cfg config.Config) error {
 	var sink, calls source.Sink // calls: nil unless kafka and summarizing
 	switch *sinkName {
 	case "kafka":
-		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicEvents, cfg.Kafka.FlushTimeout.D())
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, *out, cfg.Kafka.FlushTimeout.D())
 		if err != nil {
 			return err
 		}
@@ -160,7 +173,7 @@ func workMatch(args []string, cfg config.Config) error {
 
 	start := time.Now()
 	since := start.Add(-*replay)
-	topics := []string{*in, bus.TopicSpikes}
+	topics := []string{*in, *spikes}
 	consumers := make(map[string]*bus.Consumer)
 	for _, topic := range topics {
 		c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group+"."+topic, topic, since, cfg.Kafka.FlushTimeout.D())
@@ -175,7 +188,7 @@ func workMatch(args []string, cfg config.Config) error {
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 	registerMatchMetrics()
 	r := &matchRun{
-		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key),
+		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key), spikes: *spikes, events: *out,
 		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{},
 		sent: map[string]string{}, since: time.Now(), calls: calls, sums: map[string]*summaryState{},
 		sumMin: cfg.Match.SummaryMinSightings, sumAfter: cfg.Match.SummaryAfter, sumEvery: cfg.Match.SummaryEvery.D(),
@@ -210,8 +223,10 @@ func workMatch(args []string, cfg config.Config) error {
 	if err := r.publishDirty(); err != nil {
 		return err
 	}
-	if err := r.closeStale(ctx, cfg.Kafka.Brokers, *group+"."+bus.TopicEvents, cfg.Kafka.FlushTimeout.D()); err != nil {
-		return err
+	if *out != "" {
+		if err := r.closeStale(ctx, cfg.Kafka.Brokers, *group+"."+*out, cfg.Kafka.FlushTimeout.D()); err != nil {
+			return err
+		}
 	}
 	for _, e := range r.w.Events() {
 		r.noteSummary(e, event.ChangeNone) // each event of several sightings gets its first summary
@@ -269,15 +284,15 @@ func (it matchItem) at() time.Time {
 	return it.spike.At
 }
 
-// decode turns a record of topic into an item: a spike from wiki.spikes, a
-// cluster from the other topic (-in). Bad messages are logged and counted,
+// decode turns a record of topic into an item: a spike from the -spikes
+// topic, a cluster from the other one (-in). Bad messages are logged and counted,
 // among them a cluster whose centroid is not embed.dims long: it comes from
 // another embedding model, and comparing it with this model's page vectors
 // would be meaningless.
 func decode(rec bus.Record, topic string, r *matchRun) (matchItem, bool) {
 	var it matchItem
 	var err error
-	if topic == bus.TopicSpikes {
+	if topic == r.spikes {
 		it.spike = &bus.Spike{}
 		err = json.Unmarshal(rec.Value, it.spike)
 	} else {
@@ -349,6 +364,9 @@ type matchRun struct {
 	sink source.Sink
 	log  *elog.Logger
 	emb  *embed.OpenAI
+
+	spikes string // the -spikes topic; records of the other one are clusters
+	events string // the -out topic, read by closeStale
 
 	clock   time.Time               // newest event time seen
 	next    time.Time               // when Advance runs next, a minute boundary
@@ -519,7 +537,7 @@ func (r *matchRun) publish(e *event.Event) error {
 // reads the whole topic (compacted: about one message per event), after
 // publishDirty, so the last message of each ID is the newest.
 func (r *matchRun) closeStale(ctx context.Context, brokers []string, group string, timeout time.Duration) error {
-	c, err := bus.NewConsumerSince(brokers, group, bus.TopicEvents, time.Unix(0, 0), timeout)
+	c, err := bus.NewConsumerSince(brokers, group, r.events, time.Unix(0, 0), timeout)
 	if err != nil {
 		return err
 	}
@@ -529,7 +547,7 @@ func (r *matchRun) closeStale(ctx context.Context, brokers []string, group strin
 		recs, err := c.Poll(ctx, pollWait)
 		c.Done()
 		if err != nil && ctx.Err() == nil {
-			r.log.Warn(elog.MsgConsumeErr, elog.Topic, bus.TopicEvents, elog.Err, err.Error())
+			r.log.Warn(elog.MsgConsumeErr, elog.Topic, r.events, elog.Err, err.Error())
 			continue
 		}
 		if len(recs) == 0 {

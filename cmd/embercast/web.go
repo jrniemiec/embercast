@@ -25,12 +25,17 @@ newest first, with live updates over server-sent events. Clicking a row
 shows its summary, posts, shared links and Wikipedia edits. "closed today"
 lists the confirmed events that closed today.
 
-At start it reads the whole %s topic (compacted), the last %s of %s and
-%s (the sparklines, web.series_window) and today's %s (LLM cost),
-then follows them and %s (rates, lag). The page is served once
+At start it reads the whole %s topic (compacted), the last %s of -in (the
+clusters topic, required) and %s (the sparklines, web.series_window) and
+today's %s (LLM cost), then follows them and %s (rates, lag). The page is served once
 the replay is done. Offsets are never committed. One copy runs at a time.
 
 flags (defaults from the config):
+`
+
+const webExamples = `
+examples:
+  embercast web -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters
 `
 
 // webTopic is one topic web follows.
@@ -46,13 +51,20 @@ func runWeb(args []string, cfg config.Config) error {
 	wc := cfg.Web.Config()
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	addr := fs.String("addr", wc.Addr, "where the page is served (web.addr)")
-	in := fs.String("in", bus.TopicClusters, "topic the clusters are read from")
+	in := fs.String("in", "", "topic the clusters are read from, e.g. "+bus.TopicClusters)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, bus.TopicEvents, wc.SeriesWindow, bus.TopicClusters, bus.TopicEdits,
+		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, bus.TopicEvents, wc.SeriesWindow, bus.TopicEdits,
 			bus.TopicLLMCalls, bus.TopicPosts)
 		fs.PrintDefaults()
+		fmt.Fprint(os.Stderr, webExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("web", fs, "in"); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	wc.Addr = *addr

@@ -14,7 +14,7 @@ import (
 func TestMetricsAndLevel(t *testing.T) {
 	c := prometheus.NewCounter(prometheus.CounterOpts{Name: "embercast_test_items_total", Help: "Test items."})
 	Register(c)
-	Init("work test", "v1")
+	Init("work test", "test", "v1")
 	c.Add(3)
 	late := prometheus.NewCounter(prometheus.CounterOpts{Name: "embercast_test_late_total", Help: "Registered after Init."})
 	Register(late) // as a command registers its own metrics
@@ -31,10 +31,10 @@ func TestMetricsAndLevel(t *testing.T) {
 		t.Errorf("Content-Type = %q, want OpenMetrics", ctype)
 	}
 	for _, want := range []string{
-		`embercast_build_info{component="work test",version="v1"} 1`,
-		`embercast_test_items_total{component="work test"} 3`,
-		`embercast_test_late_total{component="work test"} 1`,
-		`go_goroutines{component="work test"}`,
+		`embercast_build_info{component="work test",env="test",version="v1"} 1`,
+		`embercast_test_items_total{component="work test",env="test"} 3`,
+		`embercast_test_late_total{component="work test",env="test"} 1`,
+		`go_goroutines{component="work test",env="test"}`,
 		"# EOF",
 	} {
 		if !strings.Contains(body, want) {

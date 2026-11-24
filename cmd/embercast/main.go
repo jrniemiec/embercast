@@ -41,9 +41,9 @@ commands:
                 the wiki.edits topic, the same way: -sink=file|stdout, a
                 saved cursor (the SSE id, sent back as Last-Event-ID), ~7
                 days of replay. embercast help read wiki for its flags.
-  work archive [<topic>]
+  work archive <topic>
                 Archive a topic as Parquet files, one per Kafka partition
-                and hour, for DuckDB: bsky.posts (the default) under
+                and hour, for DuckDB: bsky.posts under
                 local/data/archive/bsky_posts/dt=…/, wiki.edits under
                 wiki_edits/. Offsets are committed only after a file is in
                 place. embercast work archive -h for its flags.
@@ -107,6 +107,10 @@ A key missing from the file keeps its default; an unknown key is an error.
 No file at the default path means defaults; a missing -config file is an
 error. examples/config/embercast.jsonc lists every key with its default.
 
+Pipeline processes (read, work, watch, web) need -env and -config, and their
+topics and consumer groups as flags: none has a default, so nothing about a
+process is assumed. Tools run by hand (topics, config, bench) keep defaults.
+
 Global flags, before or after the command (defaults shown are built-in; the
 config file changes them):
 `
@@ -125,30 +129,26 @@ Files (under the working directory, at their default paths):
   local/data/archive/wiki_edits/dt=YYYY-MM-DD/
                                         the archive's edits
 
-Examples:
-  embercast read bsky                                collect, resuming from the cursor
-  embercast read bsky -sink=stdout | jq -r .text     watch posts; the cursor is untouched
-  embercast read bsky -v -log-level trace 2>&1 >/dev/null | jq .
-                                                     watch every post read or dropped
+Examples (deploy/procs.sh has the full command of every pipeline process):
+  embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
+                                                     collect, resuming from the cursor
+  embercast work embed -env prod -config local/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
+                                                     embed new posts into bsky.vectors
+  embercast work archive wiki.edits -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.edits
+                                                     archive wiki.edits as Parquet
   tail -f local/logs/read-bsky.jsonl | jq -c .       follow a running reader
   jq 'select(.msg == "source resumed")' local/logs/read-bsky.jsonl
                                                      every resume, with gap and lost
-  embercast read wiki                                collect English Wikipedia edits
-  embercast work archive                             archive bsky.posts as Parquet
-  embercast work archive wiki.edits                  archive wiki.edits, as a second process
-  embercast work embed                               embed new posts into bsky.vectors
-  embercast work cluster                             rising clusters into bsky.clusters
-  embercast work wikiwatch                           spiking pages into wiki.spikes
-  embercast work match                               clusters and spikes into events
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
-  embercast -config /tmp/test.jsonc read bsky        run with another config file
+  embercast -config /tmp/test.jsonc config           the settings of another config file
 `
 
 func main() {
 	def := config.Default()
 	var (
-		cfgPath  = flag.String("config", config.DefaultPath, "config file")
+		cfgPath  = flag.String("config", config.DefaultPath, "config file; required for read, work, watch and web")
+		env      = flag.String("env", "", "the process's label: prod, shadow, fallback; on every log line and metric, nothing else; required for read, work, watch and web")
 		logDir   = flag.String("log-dir", def.Paths.LogDir, "directory for this process's log file (paths.log_dir)")
 		runDir   = flag.String("run-dir", def.Paths.RunDir, "directory for lock, cursor and state files (paths.run_dir)")
 		logLevel = flag.String("log-level", def.Log.Level, "trace|debug|info|warn|error (log.level)")
@@ -230,45 +230,84 @@ func main() {
 		return
 	}
 
+	// A pipeline process says what it is and which config it runs on: no
+	// default config and no default label, so neither ever stands for
+	// production by being left out.
+	if err := pipelineFlags(args, *env, set["config"]); err != nil {
+		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
+		os.Exit(2)
+	}
+
 	lvl, _ := elog.ParseLevel(cfg.Log.Level) // Validate checked it
 
 	// One log file per process, named after the job it runs, so two processes
 	// never share one: "read bsky" -> local/logs/read-bsky.jsonl.
 	component := componentName(args)
 	path := filepath.Join(cfg.Paths.LogDir, strings.ReplaceAll(component, " ", "-")+".jsonl")
-	if err := os.MkdirAll(cfg.Paths.LogDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
-		os.Exit(1)
-	}
-	elog.Init(path, component, version.String(buildVersion), lvl, *verbose,
-		cfg.Log.MaxMB, cfg.Log.Backups, cfg.Log.MaxDays)
-	elog.TraceEvery(cfg.Log.TraceEvery)
 
-	// Singletons refuse to start twice: two readers would publish every item
-	// twice, and two stateful workers would each hold half the state.
-	if singleton(args) {
-		unlock, err := runlock.Lock(cfg.Paths.RunDir, component)
-		if err != nil {
-			elog.Error(elog.MsgLockHeld, elog.Err, err.Error())
+	// The log, the lock and /metrics start in begin. A pipeline command
+	// calls it once its flags are checked, so a bad command line goes to
+	// stderr only: it never reaches the process's log file (which watch
+	// follows), takes no lock and binds no port. Other commands start
+	// before they run.
+	var unlock, stopTrace func()
+	begun := false
+	begin = func() error {
+		if begun {
+			return nil
+		}
+		begun = true
+		if err := os.MkdirAll(cfg.Paths.LogDir, 0o755); err != nil {
+			return err
+		}
+		elog.Init(path, component, *env, version.String(buildVersion), lvl, *verbose,
+			cfg.Log.MaxMB, cfg.Log.Backups, cfg.Log.MaxDays)
+		elog.TraceEvery(cfg.Log.TraceEvery)
+
+		// Singletons refuse to start twice: two readers would publish every
+		// item twice, and two stateful workers would each hold half the state.
+		if singleton(args) {
+			u, err := runlock.Lock(cfg.Paths.RunDir, component)
+			if err != nil {
+				elog.Error(elog.MsgLockHeld, elog.Err, err.Error())
+				return err
+			}
+			unlock = u
+		}
+
+		elog.Info(elog.MsgStarted, elog.Path, path, elog.LevelKey, elog.LevelName(lvl))
+		startMetrics(args, component, *env, cfg.Metrics.Ports, *metAddr)
+		if cfgFrom == "" {
+			elog.Info(elog.MsgConfigLoaded, elog.Path, "none")
+		} else {
+			elog.Info(elog.MsgConfigLoaded, elog.Path, cfgFrom)
+		}
+		if lvl == elog.LevelTrace && cfg.Log.TraceAutoOff > 0 {
+			stopTrace = elog.AutoOff(cfg.Log.TraceAutoOff.D(), elog.LevelInfo)
+		}
+		return nil
+	}
+	defer func() {
+		if stopTrace != nil {
+			stopTrace()
+		}
+		if unlock != nil {
+			unlock()
+		}
+	}()
+
+	if !pipeline(args) {
+		if err := begin(); err != nil {
 			fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
 			os.Exit(1)
 		}
-		defer unlock()
-	}
-
-	elog.Info(elog.MsgStarted, elog.Path, path, elog.LevelKey, elog.LevelName(lvl))
-	startMetrics(args, component, cfg.Metrics.Ports, *metAddr)
-	if cfgFrom == "" {
-		elog.Info(elog.MsgConfigLoaded, elog.Path, "none")
-	} else {
-		elog.Info(elog.MsgConfigLoaded, elog.Path, cfgFrom)
-	}
-	if lvl == elog.LevelTrace && cfg.Log.TraceAutoOff > 0 {
-		stop := elog.AutoOff(cfg.Log.TraceAutoOff.D(), elog.LevelInfo)
-		defer stop()
 	}
 	err = run(args[0], args[1:], cfg)
-	if err != nil {
+	switch {
+	case err != nil && !begun: // the command line, before anything started
+		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
+		os.Exit(2)
+	case err != nil:
 		elog.Error(elog.MsgStopped, elog.Err, err.Error())
 		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
 		os.Exit(1)
@@ -361,13 +400,11 @@ func wantsHelp(args []string) bool {
 // if given, else on its metrics.ports entry. web mounts the handlers on its
 // own server. A process without a port, or whose port is taken, runs on
 // without metrics: a missing dashboard line is better than a stopped worker.
-func startMetrics(args []string, component string, ports map[string]int, addr string) {
-	switch args[0] {
-	case "read", "work", "watch", "web":
-	default:
+func startMetrics(args []string, component, env string, ports map[string]int, addr string) {
+	if !pipeline(args) {
 		return // one-shot commands: topics, eval, ...
 	}
-	metrics.Init(component, version.String(buildVersion))
+	metrics.Init(component, env, version.String(buildVersion))
 	if args[0] == "web" {
 		return
 	}
@@ -382,6 +419,63 @@ func startMetrics(args []string, component string, ports map[string]int, addr st
 	if err := metrics.Serve(context.Background(), addr); err != nil {
 		elog.Error(elog.MsgMetricsFailed, elog.Err, err.Error())
 	}
+}
+
+// begin starts the process's log, lock and /metrics; main sets it. Each
+// pipeline command calls it once its flags are checked. It is a no-op in
+// tests and for a second call.
+var begin = func() error { return nil }
+
+// pipeline reports whether args run a long-running pipeline process, as
+// opposed to a tool run by hand (topics, config, bench).
+func pipeline(args []string) bool {
+	switch args[0] {
+	case "read", "work", "watch", "web":
+		return true
+	}
+	return false
+}
+
+// pipelineFlags checks that a pipeline process got -env and -config.
+func pipelineFlags(args []string, env string, configSet bool) error {
+	if !pipeline(args) {
+		return nil
+	}
+	var missing []string
+	if env == "" {
+		missing = append(missing, "-env")
+	}
+	if !configSet {
+		missing = append(missing, "-config")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%s: %s required", componentName(args), strings.Join(missing, " and "))
+	}
+	return nil
+}
+
+// required is an error naming the flags of fs left empty, nil when all are
+// given. Topics and groups of pipeline processes have no defaults.
+func required(cmd string, fs *flag.FlagSet, names ...string) error {
+	var missing []string
+	for _, n := range names {
+		if fs.Lookup(n).Value.String() == "" {
+			missing = append(missing, "-"+n)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s: %s required", cmd, strings.Join(missing, ", "))
+}
+
+// kafkaOut is the flags a command with -sink needs: -out only when it
+// writes to Kafka.
+func kafkaOut(sink string, names ...string) []string {
+	if sink == "kafka" {
+		return append(names, "out")
+	}
+	return names
 }
 
 // componentName is the process's name: the command words before the first

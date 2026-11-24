@@ -23,19 +23,21 @@ const pollWait = 5 * time.Second
 // statsEvery is how often work archive writes its stats line.
 const statsEvery = time.Minute
 
-const archiveUsage = `usage: embercast work archive [<topic>] [flags]
+const archiveUsage = `usage: embercast work archive <topic> -group <group> [flags]
 
-Archives one Kafka topic as Parquet until Ctrl-C or SIGTERM:
+Archives one Kafka topic as Parquet until Ctrl-C or SIGTERM. The topic and
+-group are required:
   topic              table        consumer group (-group)
-  %-18s %-12s %s   (the default)
+  %-18s %-12s %s
   %-18s %-12s %s
   %-18s %-12s %s
 Files go to <-dir>/<table>/dt=YYYY-MM-DD/p<partition>-o<first offset>.parquet.
 dt is the UTC day the messages were published to Kafka; query by event time
 (created_at for posts, edited_at for edits). A new group starts at the
 oldest message still in the topic. Each topic is its own process, with its
-own log: local/logs/work-archive.jsonl for posts, work-archive-wiki.edits.jsonl
-for edits, work-archive-llm.calls.jsonl for LLM calls.
+own log: local/logs/work-archive-bsky.posts.jsonl for posts,
+work-archive-wiki.edits.jsonl for edits, work-archive-llm.calls.jsonl for
+LLM calls.
 
 Each Kafka partition has one open file, finished when it holds -roll of the
 stream, when the publish day changes, or after -roll on a quiet partition.
@@ -52,12 +54,12 @@ flags (defaults from the config):
 
 const archiveExamples = `
 examples:
-  embercast work archive
-  embercast work archive wiki.edits
-  embercast work archive llm.calls
-  embercast work archive -dir /tmp/arch -group embercast.archive.test
+  embercast work archive bsky.posts -env prod -config local/config/embercast-openai.jsonc -group embercast.archive
+  embercast work archive wiki.edits -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.edits
+  embercast work archive llm.calls -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.calls
+  embercast work archive bsky.posts -env test -config local/config/embercast-openai.jsonc -group embercast.archive.test -dir /tmp/arch
   duckdb -c "SELECT count(*) FROM 'local/data/archive/bsky_posts/*/*.parquet'"
-  jq -c 'select(.msg == "archive file written")' local/logs/work-archive.jsonl
+  jq -c 'select(.msg == "archive file written")' local/logs/work-archive-bsky.posts.jsonl
 `
 
 const workUsage = `usage: embercast work <worker> [flags]
@@ -100,21 +102,19 @@ func work(args []string, cfg config.Config) error {
 	}
 }
 
-// workArchive runs work archive [<topic>]. The topic is a word, not a flag,
+// workArchive runs work archive <topic>. The topic is a word, not a flag,
 // so it is part of the component name: each topic's archive gets its own
 // log file.
 func workArchive(args []string, cfg config.Config) error {
-	topic := bus.TopicPosts
+	topic := ""
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		topic, args = args[0], args[1:]
 	}
-	defaultGroup := map[string]string{bus.TopicPosts: bus.GroupArchive, bus.TopicEdits: bus.GroupArchiveEdits,
-		bus.TopicLLMCalls: bus.GroupArchiveCalls}[topic]
 
 	fs := flag.NewFlagSet("work archive", flag.ContinueOnError)
 	dir := fs.String("dir", cfg.Paths.ArchiveDir, "archive root (paths.archive_dir)")
 	roll := fs.Duration("roll", cfg.Archive.RollEvery.D(), "stream time per file, and the longest a file stays open (archive.roll_every)")
-	group := fs.String("group", defaultGroup, "consumer group; another name archives the topic again, e.g. into a test -dir, without moving the real group's offsets")
+	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupArchive+"; another name archives the topic again, e.g. into a test -dir, without moving that group's offsets")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, archiveUsage,
 			bus.TopicPosts, archive.TablePosts, bus.GroupArchive,
@@ -124,6 +124,15 @@ func workArchive(args []string, cfg config.Config) error {
 		fmt.Fprint(os.Stderr, archiveExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if topic == "" {
+		return fmt.Errorf("work archive: name the topic: %s|%s|%s", bus.TopicPosts, bus.TopicEdits, bus.TopicLLMCalls)
+	}
+	if err := required("work archive "+topic, fs, "group"); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	if *roll <= 0 {

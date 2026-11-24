@@ -48,8 +48,6 @@ func TestParseTitle(t *testing.T) {
 		{"empty title", `{"title": " ", "category": "sports", "kind": "news"}`, "title is empty"},
 		{"long title", `{"title": "` + strings.Repeat("x", 101) + `", "category": "sports", "kind": "news"}`, "above 100"},
 		{"bad kind", `{"title": "t", "category": "sports", "kind": "rumour"}`, `kind "rumour"`},
-		{"too many keywords", `{"title": "t", "category": "sports", "kind": "news",
-			"keywords": ["a","b","c","d","e","f","g"]}`, "7 keywords"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,6 +131,15 @@ func TestTitleInputLinks(t *testing.T) {
 		Links: []string{"Myanmar committed genocide, court rules", ""}})
 	if !strings.Contains(got, "1. wow [link: Myanmar committed genocide, court rules]\n2. same\n") {
 		t.Errorf("input:\n%s", got)
+	}
+}
+
+// Keywords and entities above the limit are cut, not retried.
+func TestParseTitleTooManyKeywords(t *testing.T) {
+	r, err := parseTitle(`{"title": "t", "category": "sports", "kind": "news",
+		"keywords": ["a","b","c","d","e","f","g"], "entities": ["1","2","3","4","5","6","7","8"]}`)
+	if err != nil || strings.Join(r.Keywords, "") != "abcdef" || strings.Join(r.Entities, "") != "123456" {
+		t.Errorf("parseTitle = %+v, %v", r, err)
 	}
 }
 

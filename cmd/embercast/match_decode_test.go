@@ -9,10 +9,10 @@ import (
 	"github.com/jrniemiec/embercast/internal/elog"
 )
 
-// decode takes clusters from any topic but wiki.spikes (-in), and drops a
-// cluster whose centroid comes from a model with other dims.
+// decode takes clusters from any topic but -spikes, and drops a cluster
+// whose centroid comes from a model with other dims.
 func TestDecodeClustersTopicAndDims(t *testing.T) {
-	r := &matchRun{emb: &embed.OpenAI{Dims: 3}, log: elog.Default()}
+	r := &matchRun{emb: &embed.OpenAI{Dims: 3}, log: elog.Default(), spikes: bus.TopicSpikes}
 	rec := func(n int) bus.Record {
 		b, _ := json.Marshal(bus.Cluster{ID: "c", Centroid: make(bus.Floats, n)})
 		return bus.Record{Value: b}

@@ -59,8 +59,10 @@ func parseTitle(s string) (TitleReply, error) {
 	if !slices.Contains(Categories, r.Category) {
 		r.Category = "other" // models make up categories ("education", "technology"); not worth a retry
 	}
-	r.Keywords = clean(r.Keywords)
-	r.Entities = clean(r.Entities)
+	// Models list more than asked now and then; the first ones are kept, not
+	// retried, as a long description is cut.
+	r.Keywords = first(clean(r.Keywords), MaxKeywords)
+	r.Entities = first(clean(r.Entities), MaxEntities)
 	return r, r.validate()
 }
 
@@ -75,13 +77,12 @@ func (r TitleReply) validate() error {
 	if !slices.Contains(Kinds, r.Kind) {
 		errs = append(errs, fmt.Errorf("kind %q is not one of %s", r.Kind, strings.Join(Kinds, ", ")))
 	}
-	if len(r.Keywords) > MaxKeywords {
-		errs = append(errs, fmt.Errorf("%d keywords, above %d", len(r.Keywords), MaxKeywords))
-	}
-	if len(r.Entities) > MaxEntities {
-		errs = append(errs, fmt.Errorf("%d entities, above %d", len(r.Entities), MaxEntities))
-	}
 	return errors.Join(errs...)
+}
+
+// first returns at most the first n of ss.
+func first(ss []string, n int) []string {
+	return ss[:min(len(ss), n)]
 }
 
 // clean trims each string and drops empty ones and repeats.

@@ -27,7 +27,7 @@ declared as %q (-lang) of at least %d characters (bsky.min_runes), counting
 a link card's title. A post keeps its link card (url, title, description;
 GIF-picker cards ignored) and the full URLs it links to.
 
-With -sink=kafka (the default), posts are published to the %s topic,
+With -sink=kafka (the default), posts are published to the -out topic,
 keyed by author DID. With -sink=file, they are appended to one JSONL file per
 UTC day under -dir. Every %s (bsky.checkpoint_every), and on Ctrl-C, the
 sink is flushed (Kafka has acknowledged every post, or the file is fsynced),
@@ -69,11 +69,9 @@ flags (defaults from the config):
 
 const readExamples = `
 examples:
-  embercast read bsky
-  embercast read bsky -sink=file
-  embercast read bsky -sink=stdout | jq -r .text
-  embercast read bsky -sink=stdout -lang pl
-  embercast read bsky -v -log-level trace 2>&1 >/dev/null | jq .
+  embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
+  embercast read bsky -env test -config local/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r .text
+  embercast read bsky -env test -config local/config/embercast-openai.jsonc -sink=stdout -lang pl -run-dir /tmp/run
 `
 
 const readSourcesUsage = `usage: embercast read <source> [flags]
@@ -128,17 +126,16 @@ func openSink(name, topic, dir string, cfg config.Config) (source.Sink, error) {
 // to local/logs/read-bsky.jsonl (and to stderr with -v), so stdout stays
 // clean for piping:
 //
-//	embercast read bsky
-//	embercast read bsky -sink=stdout | jq -r .text
-//	embercast read bsky -sink=stdout -lang pl
+//	embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
 func readBsky(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("read bsky", flag.ContinueOnError)
 	lang := fs.String("lang", cfg.Bsky.Lang, "declared post language to keep (BCP 47, e.g. en, pl); regions match too (bsky.lang)")
 	sinkName := fs.String("sink", "kafka", "where posts go: kafka|file|stdout")
+	out := fs.String("out", "", "topic the posts go to (-sink=kafka), e.g. "+bus.TopicPosts)
 	dir := fs.String("dir", cfg.Bsky.Dir, "directory for -sink=file (bsky.dir)")
 	path := filepath.Join(cfg.Paths.RunDir, "bsky.cursor")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes, bus.TopicPosts,
+		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes,
 			cfg.Bsky.CheckpointEvery, path, cfg.Bsky.LostWarn,
 			cfg.Bsky.URLs[0], cfg.Bsky.FailoverAfter,
 			cfg.Kafka.FlushTimeout, cfg.Log.TraceAutoOff)
@@ -146,6 +143,12 @@ func readBsky(args []string, cfg config.Config) error {
 		fmt.Fprint(os.Stderr, readExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("read bsky", fs, kafkaOut(*sinkName)...); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 
@@ -169,7 +172,7 @@ func readBsky(args []string, cfg config.Config) error {
 		return fmt.Errorf("read bsky: unknown sink %q (kafka|file|stdout)", *sinkName)
 	}
 
-	sink, err := openSink(*sinkName, bus.TopicPosts, *dir, cfg)
+	sink, err := openSink(*sinkName, *out, *dir, cfg)
 	if err != nil {
 		return err
 	}
@@ -218,7 +221,7 @@ projects, category changes and admin log entries are dropped and counted in
 the stats line; bots and non-article pages are kept, since that filter is
 wikiwatch's.
 
-With -sink=kafka (the default), edits are published to the %s topic,
+With -sink=kafka (the default), edits are published to the -out topic,
 keyed by page title. With -sink=file, they are appended to one JSONL file
 per UTC day under -dir. Every %s (wiki.checkpoint_every), and on Ctrl-C, the
 sink is flushed, then the last edit's SSE id is saved to %s (-run-dir).
@@ -252,11 +255,10 @@ flags (defaults from the config):
 
 const readWikiExamples = `
 examples:
-  embercast read wiki
-  embercast read wiki -sink=file
-  embercast read wiki -since 2026-11-10T22:00:00Z      first start: backfill, then live
-  embercast read wiki -sink=stdout | jq -r 'select(.namespace == 0 and .bot == false) | .title'
-  embercast read wiki -v -log-level trace 2>&1 >/dev/null | jq .
+  embercast read wiki -env prod -config local/config/embercast-openai.jsonc -out wiki.edits
+  embercast read wiki -env prod -config local/config/embercast-openai.jsonc -out wiki.edits -since 2026-11-10T22:00:00Z
+                                                     first start: backfill, then live
+  embercast read wiki -env test -config local/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r 'select(.namespace == 0 and .bot == false) | .title'
 `
 
 // readWiki runs read wiki, the same way readBsky runs read bsky: Kafka by
@@ -264,16 +266,23 @@ examples:
 func readWiki(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("read wiki", flag.ContinueOnError)
 	sinkName := fs.String("sink", "kafka", "where edits go: kafka|file|stdout")
+	out := fs.String("out", "", "topic the edits go to (-sink=kafka), e.g. "+bus.TopicEdits)
 	dir := fs.String("dir", cfg.Wiki.Dir, "directory for -sink=file (wiki.dir)")
 	sinceArg := fs.String("since", "", "first start only: replay from this time (RFC 3339, e.g. 2026-11-10T22:00:00Z, or a date), within the ~7-day window; refused once a cursor is saved")
 	path := filepath.Join(cfg.Paths.RunDir, "wiki.cursor")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, readWikiUsage, cfg.Wiki.Wiki, bus.TopicEdits, cfg.Wiki.CheckpointEvery,
+		fmt.Fprintf(os.Stderr, readWikiUsage, cfg.Wiki.Wiki, cfg.Wiki.CheckpointEvery,
 			path, cfg.Wiki.LostWarn, cfg.Kafka.FlushTimeout, cfg.Log.TraceAutoOff)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, readWikiExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("read wiki", fs, kafkaOut(*sinkName)...); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 
@@ -301,7 +310,7 @@ func readWiki(args []string, cfg config.Config) error {
 		return fmt.Errorf("read wiki: unknown sink %q (kafka|file|stdout)", *sinkName)
 	}
 
-	sink, err := openSink(*sinkName, bus.TopicEdits, *dir, cfg)
+	sink, err := openSink(*sinkName, *out, *dir, cfg)
 	if err != nil {
 		return err
 	}

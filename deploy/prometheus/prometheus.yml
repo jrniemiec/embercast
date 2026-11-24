@@ -1,10 +1,11 @@
 # Prometheus for embercast. The brew service reads this file directly
 # (make prometheus-config points it here), so the targets live in git.
 #
-# The ports must match metrics.ports in local/config/embercast.jsonc (and
-# embercast-nomic.jsonc for the shadow chain); a
-# mismatch shows as a target down. Every series already carries component
-# (the process name); Prometheus adds job and instance (host:port).
+# The ports must match metrics.ports in the config files under local/config/
+# (embercast-openai.jsonc, embercast-nomic.jsonc); a mismatch shows as a
+# target down. Every series already carries component (the process name) and
+# env (its -env: prod, shadow, fallback); Prometheus adds job and instance
+# (host:port). Dashboards select a chain by env, never by port or job.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
@@ -27,16 +28,8 @@ scrape_configs:
           - localhost:9109 # work archive wiki.edits
           - localhost:9110 # watch
           - localhost:8080 # web, on web.addr
-
-  # The nomic-embed-text shadow chain (local/embercast-embed-switch.md),
-  # ports from metrics.ports in local/config/embercast-nomic.jsonc. Its own
-  # job: the series have the same names and components as production's, and
-  # the dashboards show job="embercast" only.
-  - job_name: embercast-nomic
-    static_configs:
-      - targets:
-          - localhost:9111 # work embed (embed-nomic)
-          - localhost:9112 # work cluster (cluster-nomic)
+          - localhost:9111 # work embed, embercast-nomic.jsonc
+          - localhost:9112 # work cluster, embercast-nomic.jsonc
 
   # The machine: CPU, memory, load, disk, network (brew node_exporter, set
   # up by make node-exporter-config).

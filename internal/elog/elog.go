@@ -128,13 +128,13 @@ func LevelName(l Level) string {
 
 // Init opens path for append as JSON lines, rotated at maxMB megabytes with
 // backups old files kept (compressed, deleted after maxDays), and sets it as
-// the slog default handler at lvl. Every entry carries component, pid and
-// version, so one Grafana query can select a single process.
+// the slog default handler at lvl. Every entry carries component, env, pid
+// and version, so one Grafana query can select a single process.
 //
 // When verb is true a second handler also writes everything, Trace included,
 // to stderr; the file keeps lvl. Each embercast process calls this once with
 // its own path, so two processes never share a log file.
-func Init(path, component, version string, lvl Level, verb bool, maxMB, backups, maxDays int) {
+func Init(path, component, env, version string, lvl Level, verb bool, maxMB, backups, maxDays int) {
 	if writer != nil {
 		_ = writer.Close()
 	}
@@ -159,6 +159,7 @@ func Init(path, component, version string, lvl Level, verb bool, maxMB, backups,
 	}
 	slog.SetDefault(slog.New(h).With(
 		Component, component,
+		Env, env,
 		PID, os.Getpid(),
 		Version, version,
 	))

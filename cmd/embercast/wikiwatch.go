@@ -21,8 +21,9 @@ import (
 const wikiwatchUsage = `usage: embercast work wikiwatch [flags]
 
 Watches English Wikipedia edits for pages that suddenly draw many editors,
-and publishes them, until Ctrl-C or SIGTERM. Reads %s as consumer group
--group and publishes to %s (-sink=kafka) or prints (-sink=stdout).
+and publishes them, until Ctrl-C or SIGTERM. Reads -in as consumer group
+-group and publishes to -out (-sink=kafka) or prints (-sink=stdout). -in and
+-group are required, and -out with -sink=kafka.
 
 Only article edits by people count: bots, talk and user pages, templates
 and Portal: pages (the eval's answer key) are left out. Every %s of edit
@@ -37,7 +38,7 @@ When a page starts spiking, its first lines are fetched from Wikipedia
 (-summary, wikiwatch.summary) beside the main loop; the page's last message
 is then published again with the summary.
 
-State is in memory only. Every start reads the last %s of %s again
+State is in memory only. Every start reads the last %s of -in again
 (-replay, wikiwatch.replay), publishing nothing; it logs "replay caught up"
 at the live edge, and publishing starts. Offsets are never committed. One
 copy runs at a time. Logs "page spike detected", "page spike ended" and
@@ -49,8 +50,8 @@ flags (defaults from the config):
 
 const wikiwatchExamples = `
 examples:
-  embercast work wikiwatch
-  embercast work wikiwatch -sink=stdout -replay 1h | jq -c '{title, edits, editors, burst, spiking}'
+  embercast work wikiwatch -env prod -config local/config/embercast-openai.jsonc -in wiki.edits -out wiki.spikes -group embercast.wikiwatch
+  embercast work wikiwatch -env test -config local/config/embercast-openai.jsonc -in wiki.edits -group embercast.wikiwatch.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{title, edits, editors, burst, spiking}'
   make -s kafka-tail TOPIC=wiki.spikes | jq -c '{at, title, edits, editors, burst, spiking, summary}'
   jq -c 'select(.msg == "page spike detected") | {page, edits, editors, burst}' local/logs/work-wikiwatch.jsonl
 `
@@ -59,17 +60,25 @@ examples:
 func workWikiwatch(args []string, cfg config.Config) error {
 	wc, bc := cfg.Wikiwatch.Config(), cfg.Wikiwatch.Burst.Config()
 	fs := flag.NewFlagSet("work wikiwatch", flag.ContinueOnError)
-	sinkName := fs.String("sink", "kafka", "where spikes go: kafka (the "+bus.TopicSpikes+" topic) or stdout")
-	group := fs.String("group", bus.GroupWikiwatch, "consumer group; it never commits, so the name only labels the reader")
-	replay := fs.Duration("replay", cfg.Wikiwatch.Replay.D(), "how much of "+bus.TopicEdits+" to read again at start (wikiwatch.replay)")
+	sinkName := fs.String("sink", "kafka", "where spikes go: kafka (the -out topic) or stdout")
+	in := fs.String("in", "", "topic the edits are read from, e.g. "+bus.TopicEdits)
+	out := fs.String("out", "", "topic the spikes go to (-sink=kafka), e.g. "+bus.TopicSpikes)
+	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupWikiwatch+"; it never commits, so the name only labels the reader")
+	replay := fs.Duration("replay", cfg.Wikiwatch.Replay.D(), "how much of -in to read again at start (wikiwatch.replay)")
 	summary := fs.Bool("summary", cfg.Wikiwatch.Summary, "fetch spiking pages' first lines from Wikipedia (wikiwatch.summary)")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, wikiwatchUsage, bus.TopicEdits, bus.TopicSpikes, bc.Bucket, wc.MinEditors, wc.Window,
-			wc.Samples, cfg.Wikiwatch.Replay.D(), bus.TopicEdits)
+		fmt.Fprintf(os.Stderr, wikiwatchUsage, bc.Bucket, wc.MinEditors, wc.Window,
+			wc.Samples, cfg.Wikiwatch.Replay.D())
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, wikiwatchExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("work wikiwatch", fs, kafkaOut(*sinkName, "in", "group")...); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	if *replay < 0 {
@@ -79,7 +88,7 @@ func workWikiwatch(args []string, cfg config.Config) error {
 	var sink source.Sink
 	switch *sinkName {
 	case "kafka":
-		p, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicSpikes, cfg.Kafka.FlushTimeout.D())
+		p, err := bus.NewProducer(cfg.Kafka.Brokers, *out, cfg.Kafka.FlushTimeout.D())
 		if err != nil {
 			return err
 		}
@@ -96,13 +105,13 @@ func workWikiwatch(args []string, cfg config.Config) error {
 
 	start := time.Now()
 	since := start.Add(-*replay)
-	c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group, bus.TopicEdits, since, cfg.Kafka.FlushTimeout.D())
+	c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group, *in, since, cfg.Kafka.FlushTimeout.D())
 	if err != nil {
 		return err
 	}
 	defer c.Close()
 
-	log := elog.Default().With(elog.Topic, bus.TopicEdits, elog.Group, *group)
+	log := elog.Default().With(elog.Topic, *in, elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
 
 	registerWikiwatchMetrics()

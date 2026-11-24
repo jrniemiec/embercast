@@ -1,8 +1,11 @@
 package bus
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/twmb/franz-go/pkg/kerr"
 )
 
 // actualFor builds the Actual a correctly created topic would produce.
@@ -81,6 +84,21 @@ func TestStatusState(t *testing.T) {
 				t.Errorf("OK() = %v, want %v", got, tt.ok)
 			}
 		})
+	}
+}
+
+// The broker reports a topic that does not exist as UNKNOWN_TOPIC_OR_PARTITION;
+// that is MISSING, any other error stays an error.
+func TestLoadErr(t *testing.T) {
+	if err := loadErr(kerr.UnknownTopicOrPartition); err != nil {
+		t.Errorf("unknown topic: err = %v, want nil", err)
+	}
+	other := errors.New("leader not available")
+	if err := loadErr(other); err != other {
+		t.Errorf("other error: err = %v, want %v", err, other)
+	}
+	if err := loadErr(nil); err != nil {
+		t.Errorf("nil: err = %v, want nil", err)
 	}
 }
 

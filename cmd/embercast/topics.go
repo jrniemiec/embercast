@@ -97,20 +97,21 @@ func listTopics(ctx context.Context, cl *kadmClient) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%-14s %9s %7s %13s %-9s %s\n",
+	w := nameWidth()
+	fmt.Printf("%-*s %9s %7s %13s %-9s %s\n", w,
 		"TOPIC", "PARTS", "REPL", "RETENTION", "POLICY", "STATE")
 	drifted, missing := 0, 0
 	for _, st := range statuses {
 		s, a := st.Spec, st.Actual
 		if !a.Exists {
 			missing++
-			fmt.Printf("%-14s %9s %7s %13s %-9s %s\n", s.Name, "-", "-", "-", "-", st.State())
+			fmt.Printf("%-*s %9s %7s %13s %-9s %s\n", w, s.Name, "-", "-", "-", "-", st.State())
 			continue
 		}
 		if len(st.Drift) > 0 {
 			drifted++
 		}
-		fmt.Printf("%-14s %9s %7s %13s %-9s %s\n",
+		fmt.Printf("%-*s %9s %7s %13s %-9s %s\n", w,
 			s.Name,
 			fmt.Sprintf("%d/%d", s.Partitions, a.Partitions),
 			fmt.Sprintf("%d/%d", s.Replicas, a.Replicas),
@@ -118,7 +119,7 @@ func listTopics(ctx context.Context, cl *kadmClient) error {
 			a.Configs["cleanup.policy"],
 			st.State())
 		for _, d := range st.Drift {
-			fmt.Printf("%-14s   %s\n", "", d)
+			fmt.Printf("%-*s   %s\n", w, "", d)
 		}
 	}
 	if missing > 0 {
@@ -145,13 +146,23 @@ func actualRetention(a bus.Actual) string {
 	return fmt.Sprintf("%dh", ms/3_600_000)
 }
 
+// nameWidth is the width of the TOPIC column: the longest name in Specs.
+func nameWidth() int {
+	w := len("TOPIC")
+	for _, s := range bus.Specs {
+		w = max(w, len(s.Name))
+	}
+	return w
+}
+
 // printSpecs shows what would be created, for checking the plan without a
 // running broker.
 func printSpecs() {
-	fmt.Printf("%-14s %5s %5s %10s %-8s %-16s %s\n",
+	w := nameWidth()
+	fmt.Printf("%-*s %5s %5s %10s %-8s %-16s %s\n", w,
 		"TOPIC", "PARTS", "REPL", "RETENTION", "POLICY", "KEY", "PRODUCER")
 	for _, s := range bus.Specs {
-		fmt.Printf("%-14s %5d %5d %10s %-8s %-16s %s\n",
+		fmt.Printf("%-*s %5d %5d %10s %-8s %-16s %s\n", w,
 			s.Name, s.Partitions, s.Replicas, s.Retention, s.CleanupPolicy(), s.Key, s.Producer)
 	}
 }

@@ -890,7 +890,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (component) (increase({__name__=~\"embercast_.*_bad_total\", job=\"embercast\"}[5m]))",
+          "expr": "sum by (component) (increase({__name__=~\"embercast_.*_bad_total\", env=\"prod\"}[5m]))",
           "legendFormat": "{{component}}",
           "range": true,
           "instant": false,
@@ -1037,7 +1037,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (component) (embercast_embed_budget_reached{job=\"embercast\"})",
+          "expr": "max by (component) (embercast_embed_budget_reached{env=\"prod\"})",
           "legendFormat": "embed: {{component}}",
           "range": true,
           "instant": false,
@@ -1124,7 +1124,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(embercast_embed_batch_duration_seconds_bucket{job=\"embercast\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(embercast_embed_batch_duration_seconds_bucket{env=\"prod\"}[5m])))",
           "legendFormat": "embed batch",
           "range": true,
           "instant": false,
@@ -1146,7 +1146,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(embercast_cluster_add_duration_seconds_bucket{job=\"embercast\"}[5m])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(embercast_cluster_add_duration_seconds_bucket{env=\"prod\"}[5m])))",
           "legendFormat": "cluster add",
           "range": true,
           "instant": false,
@@ -1227,7 +1227,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "{__name__=~\"embercast_(cluster|match|wikiwatch)_event_lag_seconds\", job=\"embercast\"}",
+          "expr": "{__name__=~\"embercast_(cluster|match|wikiwatch)_event_lag_seconds\", env=\"prod\"}",
           "legendFormat": "{{component}}",
           "range": true,
           "instant": false,

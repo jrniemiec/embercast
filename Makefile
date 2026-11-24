@@ -8,13 +8,13 @@ KAFKA ?= localhost:9092
 TOPIC ?= bsky.posts
 N     ?= 5
 
-# For logs and the archive-* targets: make logs C=work-archive
+# For logs and the archive-* targets: make logs C=work-archive-bsky.posts
 C       ?= read-bsky
 LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status graph ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -118,12 +118,20 @@ down-mlx:
 	@if [ -f $(MLX_PID) ] && kill $$(cat $(MLX_PID)) 2>/dev/null; then echo "mlx stopped"; else echo "mlx not running"; fi; \
 	rm -f $(MLX_PID)
 
-# The 11 long-running processes, in the background (deploy/procs.sh):
-# make start, make stop P=match, make restart P=match, make status.
+# The long-running processes, in the background (deploy/procs.sh). start,
+# stop, kill and restart need P (a process name, or all) and E (its env):
+# nothing is assumed.
+#   make restart P=match E=prod      one process
+#   make start P=all E=prod          every prod process
+#   make start P=embed E=shadow      the shadow embed; P=cluster E=shadow
+#                                    once the embed has caught up
+#   make status                      every process, with its env
+#   make graph                       the running pipeline, from ps alone
 # restart copies bin/embercast over the process's binary: make build first.
 P ?=
-start stop kill restart status:
-	@deploy/procs.sh $@ $(P)
+E ?=
+start stop kill restart status graph:
+	@deploy/procs.sh $@ $(P) $(E)
 
 # Every scrape target and whether it is up.
 targets:
@@ -151,14 +159,14 @@ kafka-peek:
 kafka-tail:
 	@kafka-console-consumer --bootstrap-server $(KAFKA) --topic $(TOPIC) 2>/dev/null
 
-# Follow one process's log, one JSON line per entry (C=read-bsky, work-archive, ...).
+# Follow one process's log, one JSON line per entry (C=read-bsky, work-archive-bsky.posts, ...).
 logs:
 	@tail -f $(LOGS)/$(C).jsonl | jq -c .
 
 # Every archive file written, from the work archive log.
 archive-files:
 	@jq -c 'select(.msg == "archive file written") | {time, path, records, bytes}' \
-		$(LOGS)/work-archive.jsonl
+		$(LOGS)/work-archive-bsky.posts.jsonl
 
 # Posts in the archive per publish day, counted from the Parquet files.
 archive-count:

@@ -109,6 +109,7 @@ const (
 // but never on a metric (SPEC section 9).
 const (
 	Component = "component" // "read bsky", "work cluster", "web"
+	Env       = "env"       // the -env label: prod, shadow, fallback
 	PID       = "pid"
 	Version   = "version"
 	LevelKey  = "level_set" // not "level": slog owns that key

@@ -2,10 +2,12 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
 	"github.com/twmb/franz-go/pkg/kadm"
+	"github.com/twmb/franz-go/pkg/kerr"
 )
 
 // Actual is a topic as the broker actually has it, which is not necessarily
@@ -98,8 +100,8 @@ func Inspect(ctx context.Context, cl *kadm.Client, specs []Spec) ([]Status, erro
 		case !ok || len(d.Partitions) == 0:
 			// Absent, or present but unloadable: either way there is nothing
 			// to compare, so it counts as missing and Ensure will create it.
-			if ok && d.Err != nil {
-				st.Err = d.Err
+			if ok {
+				st.Err = loadErr(d.Err)
 			}
 		default:
 			st.Actual = Actual{
@@ -117,6 +119,16 @@ func Inspect(ctx context.Context, cl *kadm.Client, specs []Spec) ([]Status, erro
 
 // drift lists how actual differs from spec, in the order a reader cares
 // about: partitions first, because that one cannot be repaired in place.
+// loadErr is the error of a topic Inspect found no partitions for, or nil
+// when the broker only says the topic does not exist: that is MISSING, not
+// an error.
+func loadErr(err error) error {
+	if errors.Is(err, kerr.UnknownTopicOrPartition) {
+		return nil
+	}
+	return err
+}
+
 func drift(s Spec, a Actual) []string {
 	var out []string
 	if a.Partitions != s.Partitions {

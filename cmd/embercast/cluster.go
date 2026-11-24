@@ -33,8 +33,9 @@ const lateness = 30 * time.Second
 const clusterUsage = `usage: embercast work cluster [flags]
 
 Groups Bluesky post vectors into clusters and publishes the rising ones,
-until Ctrl-C or SIGTERM. Reads %s as consumer group -group and
-publishes to %s (-sink=kafka) or prints (-sink=stdout).
+until Ctrl-C or SIGTERM. Reads -in as consumer group -group and
+publishes to -out (-sink=kafka) or prints (-sink=stdout). -in and -group are
+required, and -out with -sink=kafka.
 
 A post joins the cluster whose centroid is most similar, at cosine similarity
 %.2f or above (cluster.threshold), or starts a new one. Every %s of post
@@ -44,7 +45,7 @@ baseline; a cluster rises when burst says it is bursting and it has at least
 Each rising cluster is published at every bucket: on start, while it
 continues, and once more with rising false when it ends.
 
-State is in memory only. Every start reads the last %s of %s again
+State is in memory only. Every start reads the last %s of -in again
 (-replay, cluster.replay), publishing nothing, to rebuild the clusters and
 their baselines; it logs "replay caught up" when it reaches the live edge,
 and publishing starts. Offsets are never committed. One copy runs at a time.
@@ -71,9 +72,9 @@ flags (defaults from the config):
 
 const clusterExamples = `
 examples:
-  embercast work cluster
-  embercast work cluster -sink=stdout -replay 1h | jq -c '{id, posts, authors, burst, rising}'
-  embercast -config local/config/embercast-nomic.jsonc work cluster -in bsky.vectors.nomic -out bsky.clusters.nomic -group embercast.cluster.nomic
+  embercast work cluster -env prod -config local/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -group embercast.cluster -replay 2h
+  embercast work cluster -env test -config local/config/embercast-openai.jsonc -in bsky.vectors -group embercast.cluster.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{id, posts, authors, burst, rising}'
+  embercast work cluster -env shadow -config local/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -group embercast.cluster.nomic -replay 2h
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
@@ -85,19 +86,25 @@ func workCluster(args []string, cfg config.Config) error {
 	cc, bc := cfg.Cluster.Config(), cfg.Burst.Config()
 	fs := flag.NewFlagSet("work cluster", flag.ContinueOnError)
 	sinkName := fs.String("sink", "kafka", "where rising clusters go: kafka (the -out topic) or stdout")
-	in := fs.String("in", bus.TopicVectors, "topic the post vectors are read from")
-	out := fs.String("out", bus.TopicClusters, "topic the clusters go to (-sink=kafka)")
-	group := fs.String("group", bus.GroupCluster, "consumer group; it never commits, so the name only labels the reader")
+	in := fs.String("in", "", "topic the post vectors are read from, e.g. "+bus.TopicVectors)
+	out := fs.String("out", "", "topic the clusters go to (-sink=kafka), e.g. "+bus.TopicClusters)
+	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupCluster+"; it never commits, so the name only labels the reader")
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of -in to read again at start (cluster.replay)")
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, clusterUsage, bus.TopicVectors, bus.TopicClusters,
-			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), bus.TopicVectors, cc.Samples,
+		fmt.Fprintf(os.Stderr, clusterUsage,
+			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), cc.Samples,
 			bus.TopicLLMCalls)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, clusterExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("work cluster", fs, kafkaOut(*sinkName, "in", "group")...); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	if *replay < 0 {

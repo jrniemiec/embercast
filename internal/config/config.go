@@ -500,7 +500,7 @@ func Default() Config {
 		Metrics: Metrics{Ports: map[string]int{
 			"read bsky": 9101, "read wiki": 9102,
 			"work embed": 9103, "work cluster": 9104, "work wikiwatch": 9105, "work match": 9106,
-			"work archive": 9107, "work archive llm.calls": 9108, "work archive wiki.edits": 9109,
+			"work archive bsky.posts": 9107, "work archive llm.calls": 9108, "work archive wiki.edits": 9109,
 			"watch": 9110,
 		}},
 		Watch: Watch{

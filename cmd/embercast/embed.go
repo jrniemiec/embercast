@@ -21,9 +21,10 @@ import (
 // embedUsage is filled in with the config in effect.
 const embedUsage = `usage: embercast work embed [flags]
 
-Embeds Bluesky posts until Ctrl-C or SIGTERM: reads %s as consumer
-group -group, and publishes one message per post to %s (-sink=kafka)
-or prints it (-sink=stdout). The message carries the post's text, author and
+Embeds Bluesky posts until Ctrl-C or SIGTERM: reads -in as consumer
+group -group, and publishes one message per post to -out (-sink=kafka)
+or prints it (-sink=stdout). -in and -group are required, and -out with
+-sink=kafka. The message carries the post's text, author and
 a base64-encoded %d-number vector from %s
 (embed.model, embed.dims).
 
@@ -50,10 +51,9 @@ flags (defaults from the config):
 
 const embedExamples = `
 examples:
-  embercast work embed
-  embercast work embed -sink=stdout -group embercast.embed.test | jq -c '{uri, text}'
-  embercast work embed -from oldest
-  embercast -config local/config/embercast-nomic.jsonc work embed -in bsky.posts -out bsky.vectors.nomic -group embercast.embed.nomic -since 6h
+  embercast work embed -env prod -config local/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
+  embercast work embed -env test -config local/config/embercast-openai.jsonc -in bsky.posts -group embercast.embed.test -sink=stdout | jq -c '{uri, text}'
+  embercast work embed -env shadow -config local/config/embercast-nomic.jsonc -in bsky.posts -out bsky.vectors.nomic -group embercast.embed.nomic -since 2h
   jq -c 'select(.msg == "stats")' local/logs/work-embed.jsonl
 `
 
@@ -62,18 +62,24 @@ func workEmbed(args []string, cfg config.Config) error {
 	e := cfg.Embed
 	fs := flag.NewFlagSet("work embed", flag.ContinueOnError)
 	sinkName := fs.String("sink", "kafka", "where vectors go: kafka (the -out topic) or stdout")
-	in := fs.String("in", bus.TopicPosts, "topic the posts are read from")
-	out := fs.String("out", bus.TopicVectors, "topic the vectors go to (-sink=kafka)")
-	group := fs.String("group", bus.GroupEmbed, "consumer group; another name embeds the topic again without moving the real group's offsets")
+	in := fs.String("in", "", "topic the posts are read from, e.g. "+bus.TopicPosts)
+	out := fs.String("out", "", "topic the vectors go to (-sink=kafka), e.g. "+bus.TopicVectors)
+	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupEmbed+"; another name embeds the topic again without moving that group's offsets")
 	from := fs.String("from", "latest", "where a group with no commits starts: latest (new posts only) or oldest (everything still in -in)")
 	back := fs.Duration("since", 0, "where a group with no commits starts: this long back, by record time; overrides -from")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, embedUsage, bus.TopicPosts, bus.TopicVectors, e.Dims, e.Model,
+		fmt.Fprintf(os.Stderr, embedUsage, e.Dims, e.Model,
 			e.MinRunes, e.Seen, e.Batch, e.Concurrency)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, embedExamples)
 	}
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := required("work embed", fs, kafkaOut(*sinkName, "in", "group")...); err != nil {
+		return err
+	}
+	if err := begin(); err != nil {
 		return err
 	}
 	if *from != "latest" && *from != "oldest" {

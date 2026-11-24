@@ -56,6 +56,9 @@ func runWatch(args []string, cfg config.Config) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := begin(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
