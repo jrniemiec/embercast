@@ -182,19 +182,19 @@ func (r *matchRun) summarized(res summaryRes) error {
 	return r.publish(e)
 }
 
-// recordCalls publishes calls to llm.calls, subject the event ID. A failure
+// recordCalls publishes calls to the -calls topic, subject the event ID. A failure
 // is logged, not returned: losing a record must not stop matching.
 func (r *matchRun) recordCalls(id string, calls []classify.Call) {
 	if r.calls == nil || len(calls) == 0 {
 		return
 	}
 	for _, c := range calls {
-		if err := r.calls.Write(c.Message(id)); err != nil {
-			r.log.Warn(elog.MsgPublishErr, elog.Topic, "llm.calls", elog.Event, id, elog.Err, err.Error())
+		if err := r.calls.Write(c.Message(id, procEnv)); err != nil {
+			r.log.Warn(elog.MsgPublishErr, elog.Topic, r.callsTopic, elog.Event, id, elog.Err, err.Error())
 			return
 		}
 	}
 	if err := r.calls.Flush(); err != nil {
-		r.log.Warn(elog.MsgPublishErr, elog.Topic, "llm.calls", elog.Event, id, elog.Err, err.Error())
+		r.log.Warn(elog.MsgPublishErr, elog.Topic, r.callsTopic, elog.Event, id, elog.Err, err.Error())
 	}
 }

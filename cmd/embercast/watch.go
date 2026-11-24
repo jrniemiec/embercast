@@ -22,8 +22,10 @@ import (
 
 const watchUsage = `usage: embercast watch [flags]
 
-Follows every log in paths.log_dir and shows a macOS notification when
-something needs a look, until Ctrl-C:
+Follows every log in the -logs directories (one per chain: prod's and the
+shadow's log_dir) and shows a macOS notification when something needs a
+look, until Ctrl-C. A notification names the process and its env ("work
+cluster (shadow)"):
   - any ERROR line
   - "source resumed" at WARN: a reader lost part of its stream
   - "llm budget reached": no titles until midnight UTC
@@ -49,6 +51,7 @@ func runWatch(args []string, cfg config.Config) error {
 	registerWatchMetrics()
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	notify := fs.Bool("notify", cfg.Watch.Notify, "show macOS notifications; false only prints (watch.notify)")
+	logs := fs.String("logs", "", "comma-separated directories whose *.jsonl logs are followed, e.g. local/logs,local/logs/nomic")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, watchUsage, wc.ReconnectBurst, wc.RepeatAfter, wc.SilentAfter, wc.RepeatAfter)
 		fs.PrintDefaults()
@@ -56,9 +59,13 @@ func runWatch(args []string, cfg config.Config) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if err := required("watch", fs, "logs"); err != nil {
+		return err
+	}
 	if err := begin(); err != nil {
 		return err
 	}
+	dirs := strings.Split(*logs, ",")
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -73,7 +80,11 @@ func runWatch(args []string, cfg config.Config) error {
 			w.Resync(now) // the watcher was paused: the Mac slept
 		}
 		last = now
-		paths, _ := filepath.Glob(filepath.Join(cfg.Paths.LogDir, "*.jsonl"))
+		var paths []string
+		for _, d := range dirs {
+			ps, _ := filepath.Glob(filepath.Join(d, "*.jsonl"))
+			paths = append(paths, ps...)
+		}
 		for _, p := range paths {
 			if p == own || rotated.MatchString(filepath.Base(p)) {
 				continue
@@ -89,7 +100,7 @@ func runWatch(args []string, cfg config.Config) error {
 				files[p] = t
 			}
 			for _, l := range t.read(p) {
-				for _, a := range w.Line(filepath.Base(p), l, now) {
+				for _, a := range w.Line(p, l, now) { // the path: both chains have a work-cluster.jsonl
 					send(a, *notify)
 				}
 			}

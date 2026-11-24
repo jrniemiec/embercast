@@ -83,7 +83,7 @@ flags (defaults from the config):
 
 const matchExamples = `
 examples:
-  embercast work match -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -out events -group embercast.match
+  embercast work match -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
   embercast work match -env test -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -group embercast.match.test -sink=stdout -replay 6h -run-dir /tmp/run | jq -c '{id, state, title, families: [.sightings[].family]}'
   make -s kafka-tail TOPIC=events | jq -c '{id, state, title, rank}'
   jq -c 'select(.msg == "sighting matched" or .msg == "event opened") | {msg, source, title, event, reason, candidates}' local/logs/work-match.jsonl
@@ -103,6 +103,7 @@ func workMatch(args []string, cfg config.Config) error {
 	out := fs.String("out", "", "topic the events go to (-sink=kafka), e.g. "+bus.TopicEvents+"; also read at start to close stale events")
 	replay := fs.Duration("replay", cfg.Match.Replay.D(), "how much of both topics to read again at start (match.replay)")
 	summarize := fs.Bool("summarize", true, "have the LLM write the headline and summary of events with several sightings (classify section)")
+	callsTopic := fs.String("calls", "", "topic every LLM call goes to (-sink=kafka with -summarize), e.g. "+bus.TopicLLMCalls)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, matchUsage, cfg.Embed.Model,
 			mc.Event.OpenWindow, mc.JoinCosine, mc.PageJoinCosine, mc.MinCosine,
@@ -114,7 +115,11 @@ func workMatch(args []string, cfg config.Config) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := required("work match", fs, kafkaOut(*sinkName, "in", "spikes", "group")...); err != nil {
+	need := kafkaOut(*sinkName, "in", "spikes", "group")
+	if *sinkName == "kafka" && *summarize {
+		need = append(need, "calls")
+	}
+	if err := required("work match", fs, need...); err != nil {
 		return err
 	}
 	if *in == *spikes {
@@ -153,7 +158,7 @@ func workMatch(args []string, cfg config.Config) error {
 		}
 		sink = p
 		if cl != nil {
-			cp, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicLLMCalls, cfg.Kafka.FlushTimeout.D())
+			cp, err := bus.NewProducer(cfg.Kafka.Brokers, *callsTopic, cfg.Kafka.FlushTimeout.D())
 			if err != nil {
 				p.Close()
 				return err
@@ -190,7 +195,7 @@ func workMatch(args []string, cfg config.Config) error {
 	r := &matchRun{
 		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key), spikes: *spikes, events: *out,
 		vectors: map[string][]float32{}, waited: map[string]bool{}, dirty: map[string]*event.Event{},
-		sent: map[string]string{}, since: time.Now(), calls: calls, sums: map[string]*summaryState{},
+		sent: map[string]string{}, since: time.Now(), calls: calls, callsTopic: *callsTopic, sums: map[string]*summaryState{},
 		sumMin: cfg.Match.SummaryMinSightings, sumAfter: cfg.Match.SummaryAfter, sumEvery: cfg.Match.SummaryEvery.D(),
 	}
 	var summaries chan summaryRes // nil without a summarizer: never ready
@@ -377,12 +382,13 @@ type matchRun struct {
 	sent    map[string]string       // event ID → what was last published, without updated_at and rank
 	pending bool                    // written since the last flush
 
-	sum      *summarizer              // nil: -summarize=false
-	calls    source.Sink              // llm.calls; nil: not recorded
-	sums     map[string]*summaryState // open event ID → its summaries
-	sumMin   int                      // match.summary_min_sightings
-	sumAfter int                      // match.summary_after
-	sumEvery time.Duration            // match.summary_every
+	sum        *summarizer // nil: -summarize=false
+	calls      source.Sink // the -calls topic; nil: not recorded
+	callsTopic string
+	sums       map[string]*summaryState // open event ID → its summaries
+	sumMin     int                      // match.summary_min_sightings
+	sumAfter   int                      // match.summary_after
+	sumEvery   time.Duration            // match.summary_every
 
 	st    matchStats
 	since time.Time

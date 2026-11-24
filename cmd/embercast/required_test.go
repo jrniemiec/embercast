@@ -48,13 +48,14 @@ func TestCommandsRequireTopicsAndGroup(t *testing.T) {
 		{"read wiki", readWiki, nil, "read wiki: -out required"},
 		{"embed", workEmbed, nil, "work embed: -in, -group, -out required"},
 		{"embed stdout", workEmbed, []string{"-sink=stdout", "-in", "bsky.posts"}, "work embed: -group required"},
-		{"cluster", workCluster, []string{"-in", "bsky.vectors", "-group", "g"}, "work cluster: -out required"},
+		{"cluster", workCluster, []string{"-in", "bsky.vectors", "-group", "g"}, "work cluster: -out, -calls required"},
 		{"wikiwatch", workWikiwatch, []string{"-out", "wiki.spikes"}, "work wikiwatch: -in, -group required"},
-		{"match", workMatch, []string{"-in", "bsky.clusters", "-out", "events", "-group", "g"}, "work match: -spikes required"},
-		{"match same topic", workMatch, []string{"-in", "t", "-spikes", "t", "-out", "events", "-group", "g"}, "-in and -spikes are both t"},
+		{"match", workMatch, []string{"-in", "bsky.clusters", "-out", "events", "-group", "g"}, "work match: -spikes, -calls required"},
+		{"match same topic", workMatch, []string{"-in", "t", "-spikes", "t", "-out", "events", "-calls", "llm.calls", "-group", "g"}, "-in and -spikes are both t"},
 		{"archive no topic", workArchive, []string{"-group", "g"}, "work archive: name the topic"},
 		{"archive no group", workArchive, []string{"wiki.edits"}, "work archive wiki.edits: -group required"},
-		{"web", runWeb, nil, "web: -in required"},
+		{"watch", runWatch, nil, "watch: -logs required"},
+		{"web", runWeb, nil, "web: -in, -events, -edits, -calls, -posts required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

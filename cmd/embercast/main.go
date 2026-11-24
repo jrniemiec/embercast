@@ -71,12 +71,12 @@ commands:
   web           Serve the Today page (web.addr, default :8080): every open
                 event as a table row, newest first, updated live over
                 server-sent events; click a row for its posts, links and
-                Wikipedia edits. Reads events, bsky.clusters, wiki.edits,
-                llm.calls and bsky.posts. One copy runs at a time.
+                Wikipedia edits. Reads the events, clusters, edits, LLM
+                calls and posts topics. One copy runs at a time.
                 embercast web -h for its flags.
-  watch         Follow every log and show a macOS notification on errors,
-                lost stream data, the LLM budget, reconnect storms and
-                workers gone silent. embercast watch -h for its flags.
+  watch         Follow every log in -logs and show a macOS notification on
+                errors, lost stream data, the LLM budget, reconnect storms
+                and workers gone silent. embercast watch -h for its flags.
   bench embed   Score embedding models (OpenAI, Ollama, MLX) against the
                 golden set local/bench/golden_set_embed.parquet: story
                 separation (AUC), nearest neighbours and speed. Reads files
@@ -148,7 +148,7 @@ func main() {
 	def := config.Default()
 	var (
 		cfgPath  = flag.String("config", config.DefaultPath, "config file; required for read, work, watch and web")
-		env      = flag.String("env", "", "the process's label: prod, shadow, fallback; on every log line and metric, nothing else; required for read, work, watch and web")
+		env      = flag.String("env", "", "the process's label: prod, shadow, fallback; on every log line, metric and LLM call record, nothing else; required for read, work, watch and web")
 		logDir   = flag.String("log-dir", def.Paths.LogDir, "directory for this process's log file (paths.log_dir)")
 		runDir   = flag.String("run-dir", def.Paths.RunDir, "directory for lock, cursor and state files (paths.run_dir)")
 		logLevel = flag.String("log-level", def.Log.Level, "trace|debug|info|warn|error (log.level)")
@@ -237,6 +237,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "embercast: %v\n", err)
 		os.Exit(2)
 	}
+	procEnv = *env
 
 	lvl, _ := elog.ParseLevel(cfg.Log.Level) // Validate checked it
 
@@ -425,6 +426,10 @@ func startMetrics(args []string, component, env string, ports map[string]int, ad
 // pipeline command calls it once its flags are checked. It is a no-op in
 // tests and for a second call.
 var begin = func() error { return nil }
+
+// procEnv is the process's -env, for the records that carry it (LLM calls).
+// Stored only: no code branches on it.
+var procEnv string
 
 // pipeline reports whether args run a long-running pipeline process, as
 // opposed to a tool run by hand (topics, config, bench).

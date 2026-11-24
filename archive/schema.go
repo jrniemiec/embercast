@@ -134,6 +134,7 @@ type Call struct {
 	TookMS      int64     `parquet:"took_ms"`
 	Err         string    `parquet:"err,zstd"`
 	V           int32     `parquet:"v"`
+	Env         string    `parquet:"env,dict,zstd"` // the calling process's -env; empty in files before 2026-11-24
 }
 
 // CallFrom makes the row for c, published to Kafka at publishedAt, with
@@ -153,5 +154,6 @@ func CallFrom(c bus.LLMCall, publishedAt time.Time) Call {
 		TookMS:      c.TookMS,
 		Err:         c.Err,
 		V:           int32(c.V),
+		Env:         c.Env,
 	}
 }

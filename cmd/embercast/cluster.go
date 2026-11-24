@@ -65,16 +65,16 @@ entities. The call runs beside clustering, so a cluster is first published
 untitled; when its label arrives, its last message is published again with
 the label, and "cluster titled" is logged with the reason for the kind.
 With -sink=kafka every call, input and raw reply included, also goes to
-%s, for work archive to keep (replays against other models).
+-calls (e.g. %s), for work archive to keep (replays against other models).
 
 flags (defaults from the config):
 `
 
 const clusterExamples = `
 examples:
-  embercast work cluster -env prod -config local/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -group embercast.cluster -replay 2h
+  embercast work cluster -env prod -config local/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -calls llm.calls -group embercast.cluster -replay 2h
   embercast work cluster -env test -config local/config/embercast-openai.jsonc -in bsky.vectors -group embercast.cluster.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{id, posts, authors, burst, rising}'
-  embercast work cluster -env shadow -config local/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -group embercast.cluster.nomic -replay 2h
+  embercast work cluster -env shadow -config local/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
@@ -91,6 +91,7 @@ func workCluster(args []string, cfg config.Config) error {
 	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupCluster+"; it never commits, so the name only labels the reader")
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of -in to read again at start (cluster.replay)")
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
+	callsTopic := fs.String("calls", "", "topic every LLM call goes to (-sink=kafka with -title), e.g. "+bus.TopicLLMCalls)
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage,
 			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), cc.Samples,
@@ -101,7 +102,11 @@ func workCluster(args []string, cfg config.Config) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := required("work cluster", fs, kafkaOut(*sinkName, "in", "group")...); err != nil {
+	need := kafkaOut(*sinkName, "in", "group")
+	if *sinkName == "kafka" && *title {
+		need = append(need, "calls")
+	}
+	if err := required("work cluster", fs, need...); err != nil {
 		return err
 	}
 	if err := begin(); err != nil {
@@ -133,7 +138,7 @@ func workCluster(args []string, cfg config.Config) error {
 		}
 		sink = p
 		if cl != nil {
-			cp, err := bus.NewProducer(cfg.Kafka.Brokers, bus.TopicLLMCalls, cfg.Kafka.FlushTimeout.D())
+			cp, err := bus.NewProducer(cfg.Kafka.Brokers, *callsTopic, cfg.Kafka.FlushTimeout.D())
 			if err != nil {
 				p.Close()
 				return err
@@ -164,7 +169,7 @@ func workCluster(args []string, cfg config.Config) error {
 
 	registerClusterMetrics()
 	r := &clusterRun{
-		tr: cluster.NewTracker(cc, bc), sink: sink, calls: calls, log: log,
+		tr: cluster.NewTracker(cc, bc), sink: sink, calls: calls, callsTopic: *callsTopic, log: log,
 		bucket: bc.Bucket, rising: map[string]time.Time{},
 		last: map[string]bus.Cluster{}, pending: map[string]bool{}, tries: map[string]int{},
 	}
@@ -237,11 +242,12 @@ func workCluster(args []string, cfg config.Config) error {
 
 // clusterRun is work cluster's state between polls.
 type clusterRun struct {
-	tr     *cluster.Tracker
-	sink   source.Sink
-	calls  source.Sink // llm.calls; nil: not recorded
-	log    *elog.Logger
-	bucket time.Duration
+	tr         *cluster.Tracker
+	sink       source.Sink
+	calls      source.Sink // the -calls topic; nil: not recorded
+	callsTopic string
+	log        *elog.Logger
+	bucket     time.Duration
 
 	clock  time.Time              // newest post time seen, capped at its Kafka record time
 	next   time.Time              // end of the next bucket to close
@@ -474,20 +480,20 @@ func (r *clusterRun) logRising(c *cluster.Cluster) {
 		elog.Burst, round2(c.Score.Ratio), "z", round2(c.Score.Z), "texts", texts)
 }
 
-// record publishes res's calls to llm.calls. A failure is logged, not
+// record publishes res's calls to the -calls topic. A failure is logged, not
 // returned: losing a record must not stop clustering.
 func (r *clusterRun) record(res titleRes) {
 	if r.calls == nil || len(res.calls) == 0 {
 		return
 	}
 	for _, c := range res.calls {
-		if err := r.calls.Write(c.Message(res.id)); err != nil {
-			r.log.Warn(elog.MsgPublishErr, elog.Topic, bus.TopicLLMCalls, elog.Cluster, res.id, elog.Err, err.Error())
+		if err := r.calls.Write(c.Message(res.id, procEnv)); err != nil {
+			r.log.Warn(elog.MsgPublishErr, elog.Topic, r.callsTopic, elog.Cluster, res.id, elog.Err, err.Error())
 			return
 		}
 	}
 	if err := r.calls.Flush(); err != nil {
-		r.log.Warn(elog.MsgPublishErr, elog.Topic, bus.TopicLLMCalls, elog.Cluster, res.id, elog.Err, err.Error())
+		r.log.Warn(elog.MsgPublishErr, elog.Topic, r.callsTopic, elog.Cluster, res.id, elog.Err, err.Error())
 	}
 }
 

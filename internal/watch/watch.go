@@ -35,7 +35,7 @@ func DefaultConfig() Config {
 // Alert is one notification. Key identifies it for repeat suppression.
 type Alert struct {
 	Key   string
-	Title string // the component: "read bsky"
+	Title string // the component and its env: "read bsky (prod)"
 	Text  string
 	Sound bool // errors and data loss; the rest are quiet
 }
@@ -44,6 +44,7 @@ type entry struct {
 	Level     string  `json:"level"`
 	Msg       string  `json:"msg"`
 	Component string  `json:"component"`
+	Env       string  `json:"env"`
 	Err       string  `json:"err"`
 	Lost      string  `json:"lost"`
 	Gap       string  `json:"gap"`
@@ -78,6 +79,9 @@ func (w *Watcher) Line(file string, line []byte, now time.Time) []Alert {
 	}
 	if e.Component == "" {
 		e.Component = file
+	}
+	if e.Env != "" { // two chains run the same commands: "work cluster (shadow)"
+		e.Component += " (" + e.Env + ")"
 	}
 	w.last[file], w.component[file] = now, e.Component
 	var out []Alert

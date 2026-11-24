@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status graph ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -126,11 +126,11 @@ down-mlx:
 #   make start P=embed E=shadow      the shadow embed; P=cluster E=shadow
 #                                    once the embed has caught up
 #   make status                      every process, with its env
-#   make graph                       the running pipeline, from ps alone
+#   make show-pipeline               the running pipeline, from ps alone
 # restart copies bin/embercast over the process's binary: make build first.
 P ?=
 E ?=
-start stop kill restart status graph:
+start stop kill restart status show-pipeline:
 	@deploy/procs.sh $@ $(P) $(E)
 
 # Every scrape target and whether it is up.

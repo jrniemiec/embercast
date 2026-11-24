@@ -43,6 +43,20 @@ func TestLineAlerts(t *testing.T) {
 	}
 }
 
+// Two chains run the same commands: an alert names the env, and the same
+// error in each chain is two alerts, not one suppressed.
+func TestEnvInTitle(t *testing.T) {
+	w := New(DefaultConfig())
+	l := func(env string) []byte {
+		return []byte(`{"level":"ERROR","msg":"publish failed","component":"work cluster","env":"` + env + `"}`)
+	}
+	a := w.Line("local/logs/work-cluster.jsonl", l("prod"), t0)
+	b := w.Line("local/logs/nomic/work-cluster.jsonl", l("shadow"), t0)
+	if len(a) != 1 || a[0].Title != "work cluster (prod)" || len(b) != 1 || b[0].Title != "work cluster (shadow)" {
+		t.Errorf("alerts = %+v, %+v", a, b)
+	}
+}
+
 func TestRepeatSuppressed(t *testing.T) {
 	w := New(DefaultConfig())
 	l := line("ERROR", "publish failed", "")

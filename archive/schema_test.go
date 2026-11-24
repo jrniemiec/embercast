@@ -148,8 +148,11 @@ func TestCallRoundTrip(t *testing.T) {
 	rows := []Call{CallFrom(bus.LLMCall{
 		V: bus.LLMCallV, At: at, Job: "title", Prompt: "title-v2", Model: "openai:gpt-4o-mini",
 		Subject: "c1a2b3c4d5e6", Input: "Cluster: 12 posts", Output: `{"title": "t"}`,
-		TokensIn: 560, TokensOut: 67, TookMS: 1800, Err: "",
+		TokensIn: 560, TokensOut: 67, TookMS: 1800, Err: "", Env: "shadow",
 	}, at.Add(time.Second))}
+	if rows[0].Env != "shadow" {
+		t.Errorf("env = %q", rows[0].Env)
+	}
 	path := filepath.Join(t.TempDir(), "calls.parquet")
 	if err := parquet.WriteFile(path, rows); err != nil {
 		t.Fatal(err)

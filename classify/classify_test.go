@@ -118,8 +118,8 @@ func TestCallMessage(t *testing.T) {
 	f := &fakeLLM{replies: []string{"no", good}}
 	c := &Classifier{LLM: f, Timeout: time.Second, Tries: 2}
 	_, calls, _ := c.Title(context.Background(), TitleInput{Posts: 1, Authors: 1, Texts: []string{"x"}})
-	bad, ok := calls[0].Message("c1"), calls[1].Message("c1")
-	if bad.Err == "" || bad.Output != "no" || ok.Err != "" || ok.Subject != "c1" || ok.Prompt != TitlePrompt ||
+	bad, ok := calls[0].Message("c1", "shadow"), calls[1].Message("c1", "shadow")
+	if ok.Env != "shadow" || bad.Err == "" || bad.Output != "no" || ok.Err != "" || ok.Subject != "c1" || ok.Prompt != TitlePrompt ||
 		ok.TokensIn != 100 || ok.TokensOut != 20 || ok.At.IsZero() || ok.Input != calls[1].Input {
 		t.Errorf("messages = %+v, %+v", bad, ok)
 	}

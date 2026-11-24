@@ -263,6 +263,7 @@ type LLMCall struct {
 	TokensOut int       `json:"tokens_out"` //
 	TookMS    int64     `json:"took_ms"`    //
 	Err       string    `json:"err"`        // the call's error, or why the reply failed validation; empty if valid
+	Env       string    `json:"env"`        // the calling process's -env: "prod", "shadow"; empty before 2026-11-24
 }
 
 // Key returns the partition key: the subject.

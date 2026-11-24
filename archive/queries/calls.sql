@@ -6,9 +6,10 @@
 --   duckdb -init archive/queries/init.sql -c ".read archive/queries/calls.sql" -c "FROM calls LIMIT 5"
 
 -- Every LLM call, with dt: input, raw output, model, prompt version,
--- tokens. No duplicates to drop: a call is published once. Cost is tokens
+-- tokens, env (the calling process's -env; empty before 2026-11-24, when
+-- only prod made calls: env = 'prod' OR env IS NULL OR env = '' for prod). No duplicates to drop: a call is published once. Cost is tokens
 -- times the model's price, e.g. for gpt-4o-mini ($0.15 in, $0.60 out per
 -- million tokens):
 --   SELECT dt, model, count(*), sum(tokens_in*0.15 + tokens_out*0.60)/1e6 AS usd FROM calls GROUP BY ALL
 CREATE VIEW calls AS
-  SELECT * FROM read_parquet('local/data/archive/llm_calls/*/*.parquet', hive_partitioning = true);
+  SELECT * FROM read_parquet('local/data/archive/llm_calls/*/*.parquet', hive_partitioning = true, union_by_name = true);

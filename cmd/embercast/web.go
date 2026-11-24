@@ -25,17 +25,18 @@ newest first, with live updates over server-sent events. Clicking a row
 shows its summary, posts, shared links and Wikipedia edits. "closed today"
 lists the confirmed events that closed today.
 
-At start it reads the whole %s topic (compacted), the last %s of -in (the
-clusters topic, required) and %s (the sparklines, web.series_window) and
-today's %s (LLM cost), then follows them and %s (rates, lag). The page is served once
-the replay is done. Offsets are never committed. One copy runs at a time.
+At start it reads the whole -events topic (compacted), the last %s of -in
+(clusters) and -edits (the sparklines, web.series_window) and today's -calls
+(LLM cost), then follows them and -posts (rates, lag). All five topics are
+required. The page is served once the replay is done. Offsets are never
+committed. One copy runs at a time.
 
 flags (defaults from the config):
 `
 
 const webExamples = `
 examples:
-  embercast web -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters
+  embercast web -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
 `
 
 // webTopic is one topic web follows.
@@ -52,16 +53,19 @@ func runWeb(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("web", flag.ContinueOnError)
 	addr := fs.String("addr", wc.Addr, "where the page is served (web.addr)")
 	in := fs.String("in", "", "topic the clusters are read from, e.g. "+bus.TopicClusters)
+	events := fs.String("events", "", "topic the events are read from, e.g. "+bus.TopicEvents)
+	edits := fs.String("edits", "", "topic the Wikipedia edits are read from, e.g. "+bus.TopicEdits)
+	calls := fs.String("calls", "", "topic the LLM calls are read from, e.g. "+bus.TopicLLMCalls)
+	posts := fs.String("posts", "", "topic the posts are read from (rates, lag), e.g. "+bus.TopicPosts)
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, bus.TopicEvents, wc.SeriesWindow, bus.TopicEdits,
-			bus.TopicLLMCalls, bus.TopicPosts)
+		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, wc.SeriesWindow)
 		fs.PrintDefaults()
 		fmt.Fprint(os.Stderr, webExamples)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := required("web", fs, "in"); err != nil {
+	if err := required("web", fs, "in", "events", "edits", "calls", "posts"); err != nil {
 		return err
 	}
 	if err := begin(); err != nil {
@@ -84,7 +88,7 @@ func runWeb(args []string, cfg config.Config) error {
 	}
 	y, m, d := start.Date()
 	topics := []webTopic{
-		{bus.TopicEvents, time.Unix(0, 0), true, func(b []byte) error {
+		{*events, time.Unix(0, 0), true, func(b []byte) error {
 			e := &event.Event{}
 			if err := json.Unmarshal(b, e); err != nil || e.ID == "" {
 				return fmt.Errorf("bad event: %v", err)
@@ -100,7 +104,7 @@ func runWeb(args []string, cfg config.Config) error {
 			live.ApplyCluster(c)
 			return nil
 		}},
-		{bus.TopicEdits, start.Add(-wc.SeriesWindow), true, func(b []byte) error {
+		{*edits, start.Add(-wc.SeriesWindow), true, func(b []byte) error {
 			var e bus.Edit
 			if err := json.Unmarshal(b, &e); err != nil {
 				return err
@@ -108,7 +112,7 @@ func runWeb(args []string, cfg config.Config) error {
 			live.ApplyEdit(e.Title, e.At)
 			return nil
 		}},
-		{bus.TopicLLMCalls, time.Date(y, m, d, 0, 0, 0, 0, start.Location()), true, func(b []byte) error {
+		{*calls, time.Date(y, m, d, 0, 0, 0, 0, start.Location()), true, func(b []byte) error {
 			var c bus.LLMCall
 			if err := json.Unmarshal(b, &c); err != nil {
 				return err
@@ -116,7 +120,7 @@ func runWeb(args []string, cfg config.Config) error {
 			live.ApplyLLMCall(c)
 			return nil
 		}},
-		{bus.TopicPosts, time.Time{}, false, func(b []byte) error {
+		{*posts, time.Time{}, false, func(b []byte) error {
 			var p struct { // only the time: a post's text is not needed
 				At time.Time `json:"at"`
 			}
