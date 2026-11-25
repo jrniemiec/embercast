@@ -58,6 +58,7 @@ func runWeb(args []string, cfg config.Config) error {
 	edits := fs.String("edits", "", "topic the Wikipedia edits are read from, e.g. "+bus.TopicEdits)
 	calls := fs.String("calls", "", "topic the LLM calls are read from, e.g. "+bus.TopicLLMCalls)
 	posts := fs.String("posts", "", "topic the posts are read from (rates, lag), e.g. "+bus.TopicPosts)
+	grafana := fs.String("grafana", web.DefaultGrafana, "Grafana dashboard the table page links to; empty for no link")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, webUsage, wc.Addr, wc.SeriesWindow)
 		fs.PrintDefaults()
@@ -72,7 +73,7 @@ func runWeb(args []string, cfg config.Config) error {
 	if err := begin(); err != nil {
 		return err
 	}
-	wc.Addr = *addr
+	wc.Addr, wc.Grafana = *addr, *grafana
 	if err := wc.Validate(); err != nil {
 		return fmt.Errorf("web: %w", err)
 	}

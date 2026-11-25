@@ -358,6 +358,7 @@ type stripView struct {
 	Rising                   int
 	Cost, Lag, Clock         string
 	LagHigh                  bool
+	Grafana                  string // URL; "" for no link
 }
 
 // risingCount returns how many clusters are rising.

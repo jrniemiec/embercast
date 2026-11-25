@@ -91,10 +91,11 @@ func TestFrontPages(t *testing.T) {
 	l := NewLive(6*time.Hour, nil, now)
 	l.ApplyEvent(story("e1", "news", "sports", 60, true))
 	l.ApplyEvent(story("e2", "news", "sports", 50, true))
-	s, err := NewServer(Config{}, l, elog.Default())
+	s, err := NewServer(Config{Grafana: "http://g/d/x"}, l, elog.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.tickStrip(now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
@@ -111,7 +112,7 @@ func TestFrontPages(t *testing.T) {
 		code int
 		want []string
 	}{
-		{"/", 200, []string{`<a href="/front">Front page</a>`, `data-id="e1"`}},
+		{"/", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`}},
 		{"/event/e1", 200, []string{`href="/front/e1"`}},
 		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},

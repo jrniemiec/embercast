@@ -28,6 +28,7 @@ const (
 	DefaultAddr         = ":8080"
 	DefaultSeriesWindow = 6 * time.Hour
 	DefaultStripEvery   = 5 * time.Second
+	DefaultGrafana      = "http://localhost:3000/d/embercast-pipeline" // the Pipeline health dashboard
 )
 
 // Timings that need no config.
@@ -43,6 +44,7 @@ type Config struct {
 	Addr         string        // where the page is served
 	SeriesWindow time.Duration // how far back the sparklines go
 	StripEvery   time.Duration // how often the strip and panels are pushed
+	Grafana      string        // dashboard the table links to; empty: no link
 }
 
 // Validate reports the first bad value.
@@ -180,7 +182,7 @@ func (s *Server) Run(ctx context.Context) error {
 // clusters, today's LLM cost and the lag behind Bluesky.
 func (s *Server) tickStrip(now time.Time) {
 	posts, edits, newest := s.live.counts()
-	st := stripView{Rising: s.live.risingCount(), Cost: fmt.Sprintf("$%.2f", s.live.todayCost()), Clock: now.Format("15:04:05"),
+	st := stripView{Rising: s.live.risingCount(), Cost: fmt.Sprintf("$%.2f", s.live.todayCost()), Clock: now.Format("15:04:05"), Grafana: s.cfg.Grafana,
 		PostsPerSec: "—", EditsPerSec: "—", Lag: "—"}
 	s.mu.Lock()
 	defer s.mu.Unlock()
