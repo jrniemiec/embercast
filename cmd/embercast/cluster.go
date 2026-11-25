@@ -165,7 +165,8 @@ func workCluster(args []string, cfg config.Config) error {
 	defer c.Close()
 
 	log := elog.Default().With(elog.Topic, *in, elog.Group, *group)
-	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
+	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String(),
+		"threshold", cc.Threshold)
 
 	registerClusterMetrics()
 	r := &clusterRun{

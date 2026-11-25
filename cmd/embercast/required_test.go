@@ -56,6 +56,7 @@ func TestCommandsRequireTopicsAndGroup(t *testing.T) {
 		{"archive no group", workArchive, []string{"wiki.edits"}, "work archive wiki.edits: -group required"},
 		{"watch", runWatch, nil, "watch: -logs required"},
 		{"web", runWeb, nil, "web: -in, -events, -edits, -calls, -posts required"},
+		{"eval", runEval, nil, "eval: -a, -b required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

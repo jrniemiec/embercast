@@ -65,3 +65,19 @@ func TestRangeOf(t *testing.T) {
 		t.Errorf("rangeOf = %+v", got)
 	}
 }
+
+func TestAboveAtRate(t *testing.T) {
+	s := []float64{0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0}
+	if got := Above(s, 0.75); got != 0.3 {
+		t.Errorf("Above(0.75) = %v, want 0.3", got)
+	}
+	if got := AtRate(s, 0.3); got != 0.8 {
+		t.Errorf("AtRate(0.3) = %v, want 0.8", got)
+	}
+	if got := Above(s, AtRate(s, 0.25)); got > 0.25 {
+		t.Errorf("AtRate(0.25) lets %v through", got)
+	}
+	if got := AtRate([]float64{0.5, 0.5, 0.5, 0.9}, 0.5); got != 0.9 {
+		t.Errorf("ties: AtRate = %v, want 0.9", got)
+	}
+}

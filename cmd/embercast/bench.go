@@ -67,10 +67,12 @@ func benchCmd(args []string, cfg config.Config) error {
 			return benchEmbed(args[1:], cfg)
 		case "llm":
 			return benchLLM(args[1:], cfg)
+		case "thresholds":
+			return benchThresholds(args[1:], cfg)
 		}
 	}
-	fmt.Fprint(os.Stderr, "usage: embercast bench <embed|llm> [flags]\n")
-	return errors.New("bench: want embed or llm")
+	fmt.Fprint(os.Stderr, "usage: embercast bench <embed|llm|thresholds> [flags]\n")
+	return errors.New("bench: want embed, llm or thresholds")
 }
 
 func benchEmbed(args []string, cfg config.Config) error {

@@ -85,6 +85,14 @@ commands:
                 local/bench/golden_set_llm.parquet against local LLMs
                 (Ollama): valid replies, latency, memory, and the answers
                 side by side. embercast bench llm -h for its flags.
+  bench thresholds
+                Map cosine cutoffs from one embedding model to another at
+                the same wrong-join rate on the golden set, from bench
+                embed's saved vectors. embercast bench thresholds -h.
+  eval          Compare two clusters topics (bsky.clusters and
+                bsky.clusters.nomic): hit rate and lead time of rising
+                clusters, and the ones only one chain found. Reads Kafka by
+                time, no group. embercast eval -h for its flags.
   topics <create|delete|list|specs>
                 Manage the Kafka topics from bus.Specs, so partitions,
                 retention and compaction are defined in one place.
@@ -535,7 +543,9 @@ func run(cmd string, args []string, cfg config.Config) error {
 		return runWeb(args, cfg)
 	case "bench":
 		return benchCmd(args, cfg)
-	case "eval", "digest":
+	case "eval":
+		return runEval(args, cfg)
+	case "digest":
 		return fmt.Errorf("%s: not implemented yet", cmd)
 	default:
 		flag.Usage()

@@ -190,7 +190,9 @@ func workMatch(args []string, cfg config.Config) error {
 	}
 
 	log := elog.Default().With(elog.Group, *group)
-	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String())
+	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String(),
+		"min_cosine", cfg.Match.MinCosine, "join_cosine", cfg.Match.JoinCosine, "page_join_cosine", cfg.Match.PageJoinCosine,
+		"merge_cosine", cfg.Match.MergeCosine, "page_merge_cosine", cfg.Match.PageMergeCosine)
 	registerMatchMetrics()
 	r := &matchRun{
 		w: match.NewWindow(mc), sink: sink, log: log, emb: cfg.Embed.OpenAI(key), spikes: *spikes, events: *out,
