@@ -11,24 +11,39 @@ if (front) {
       if (!r.ok) return;
       const n = (await r.text()).split(" ").filter(id => id && !have.has(id)).length;
       bar.hidden = n === 0;
-      bar.firstElementChild.textContent = n === 1 ? "1 new story." : n + " new stories.";
+      bar.firstElementChild.textContent = (n === 1 ? "1 new story" : n + " new stories") + " since " + front.dataset.clock;
     } catch {} // the server restarting: asked again in a minute
   };
   setInterval(check, 60_000);
   document.addEventListener("visibilitychange", check);
+  addEventListener("pageshow", check); // also on coming back from a story
 }
 
 // A story's page: the arrow keys turn the page, Escape goes back to the
-// front page, where the reader left it.
+// front page, where the reader left it: the same edition, not a new one.
+// Turning the page replaces the story in the history, so the front page
+// stays one step back. "fromFront" remembers that the reader came from it;
+// history.length is 1 in a tab opened on a story.
 const home = document.getElementById("home");
 if (home) {
+  const fronts = location.origin + "/front";
+  if (document.referrer === fronts) sessionStorage.setItem("fromFront", "1");
+  else if (!document.referrer.startsWith(fronts + "/")) sessionStorage.removeItem("fromFront");
+  const plain = ev => !(ev.metaKey || ev.ctrlKey || ev.shiftKey);
   home.addEventListener("click", ev => {
-    if (ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
-    if (document.referrer === location.origin + "/front") {
+    if (plain(ev) && sessionStorage.getItem("fromFront") && history.length > 1) {
       ev.preventDefault();
       history.back();
     }
   });
+  for (const id of ["prev", "next"]) {
+    const a = document.getElementById(id);
+    a?.addEventListener("click", ev => {
+      if (!plain(ev)) return;
+      ev.preventDefault();
+      location.replace(a.href);
+    });
+  }
   document.addEventListener("keydown", ev => {
     if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
     const id = { Escape: "home", ArrowLeft: "prev", ArrowRight: "next" }[ev.key];

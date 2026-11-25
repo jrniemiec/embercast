@@ -134,6 +134,7 @@ func (s *Server) ApplyEvent(e *event.Event) {
 func (s *Server) Run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /table", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
 	mux.HandleFunc("GET /updates", s.updates)
 	mux.HandleFunc("GET /front", s.front)

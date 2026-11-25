@@ -98,6 +98,7 @@ func TestFrontPages(t *testing.T) {
 	s.tickStrip(now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /table", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
 	mux.HandleFunc("GET /front", s.front)
 	mux.HandleFunc("GET /front/edition", s.frontEdition)
@@ -113,6 +114,7 @@ func TestFrontPages(t *testing.T) {
 		want []string
 	}{
 		{"/", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`}},
+		{"/table", 200, []string{`data-id="e1"`}},
 		{"/event/e1", 200, []string{`href="/front/e1"`}},
 		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},

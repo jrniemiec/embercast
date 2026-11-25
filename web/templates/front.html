@@ -15,8 +15,8 @@
 <script src="/static/front.js" defer></script>
 </head>
 <body>
-<div id="edition" hidden><span></span> <a href="/front">Get the new edition</a></div>
-<div class="wrap" id="front" data-ids="{{.IDs}}">
+<div id="edition" hidden><span></span> <a href="/front">Reload</a></div>
+<div class="wrap" id="front" data-ids="{{.IDs}}" data-clock="{{.Clock}}">
 <header><span>{{.Date}}</span><h1>The Embercast</h1><span>{{.Count}} stories · {{.Clock}} edition<nav class="sw"><b>Front page</b> | <a href="/">Table</a></nav></span></header>
 {{template "weather" .Weather}}
 {{if .Lead}}<div class="top"><article class="lead">{{template "frontstory" .Lead}}</article><div class="side">{{range .Side}}<article>{{template "frontstory" .}}</article>{{end}}</div></div>
