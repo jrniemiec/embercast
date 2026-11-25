@@ -6,4 +6,4 @@
   <span data-qtip="LLM cost so far today">LLM TODAY <b>{{.Cost}}</b></span>
   <span data-qtip="How far behind the newest Bluesky post is; red over 1 min">LAG <b class="{{if .LagHigh}}down{{else}}up{{end}}">{{.Lag}}</b></span>
 </div>
-<div class="clock">{{.Clock}}</div>{{end}}
+<div class="clock"><nav class="sw"><a href="/front">Front page</a> | <b>Table</b></nav>{{.Clock}}</div>{{end}}

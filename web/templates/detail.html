@@ -1,7 +1,7 @@
 {{define "detail"}}<tr class="detail"><td colspan="11">
   <div class="det">
     <div>
-      <h3>{{.Title}}</h3>
+      <h3>{{.Title}} <a class="asstory" href="/front/{{.ID}}">Read as a story</a></h3>
       {{if .Summary}}<p>{{.Summary}}</p>{{else}}<p style="color:var(--faint)">No summary yet.</p>{{end}}
       {{if .Mixed}}<p style="color:var(--red)" data-qtip="The LLM thinks these sightings cover different stories">The LLM found these sightings are about more than one story.</p>{{end}}
     </div>

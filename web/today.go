@@ -94,9 +94,9 @@ type rowView struct {
 	Wiki, WikiURL, WikiSince            string // the first Wikipedia page and when it started spiking; empty if none
 	HasB, BActive, HasW, WActive        bool
 	Spark                               template.HTML
-	Burst                               string
+	Burst                               string // "" when nothing is counted
 	BurstHi                             bool
-	Posts, Edits                        string // "" when the event has no such sighting
+	Posts, Edits                        string // "" when the event has no such sighting, or (open) none active
 	Updated                             string // "3m ago", or "closed 12:55"
 	New                                 bool
 }
@@ -119,10 +119,10 @@ func comma(n int) string {
 	return s
 }
 
-// row builds e's row. Call it with l.mu held.
+// row builds e's row; its numbers are tallyOf's. Call it with l.mu held.
 func (l *Live) row(e *event.Event, now, lastVisit time.Time) rowView {
 	r := rowView{ID: e.ID, Title: e.Title, Category: e.Category, Kind: e.Kind,
-		FirstSeen: clock(e.FirstSeen, now), FirstSrc: "B", Burst: "0.0"}
+		FirstSeen: clock(e.FirstSeen, now), FirstSrc: "B"}
 	if e.FirstSource == "wiki" {
 		r.FirstSrc = "W"
 	}
@@ -132,28 +132,24 @@ func (l *Live) row(e *event.Event, now, lastVisit time.Time) rowView {
 	}
 	r.Entities = strings.Join(ents, " · ")
 	var firstWiki time.Time
-	burst, posts, edits := 0.0, 0, 0
 	for _, s := range e.Sightings {
 		if s.Source == "wiki" && (r.Wiki == "" || s.FirstSeen.Before(firstWiki)) {
 			r.Wiki, r.WikiURL, firstWiki = s.Title, s.URL, s.FirstSeen
-		}
-		burst = max(burst, s.Burst)
-		switch s.Source {
-		case "bsky":
-			r.HasB, r.BActive, posts = true, r.BActive || s.Active, posts+s.Size
-		case "wiki":
-			r.HasW, r.WActive, edits = true, r.WActive || s.Active, edits+s.Size
 		}
 	}
 	if r.Wiki != "" {
 		r.WikiSince = clock(firstWiki, now)
 	}
-	r.Burst, r.BurstHi = fmt.Sprintf("%.1f", burst), burst > 12
-	if r.HasB {
-		r.Posts = comma(posts)
+	t := tallyOf(e)
+	r.HasB, r.BActive, r.HasW, r.WActive = t.HasB, t.BActive, t.HasW, t.WActive
+	if t.CountB || t.CountW {
+		r.Burst, r.BurstHi = fmt.Sprintf("%.1f", t.Burst), t.Burst > 12
 	}
-	if r.HasW {
-		r.Edits = comma(edits)
+	if t.CountB {
+		r.Posts = comma(t.Posts)
+	}
+	if t.CountW {
+		r.Edits = comma(t.Edits)
 	}
 	if open(e) {
 		r.Updated = fmt.Sprintf("%dm ago", int(now.Sub(e.UpdatedAt).Minutes()))
@@ -216,7 +212,7 @@ type sightingView struct {
 	Title, URL, Desc string
 	Active           bool
 	Voices, Size     string
-	Burst            string
+	Burst            string // "" when nothing is counted
 	Posts            []postView
 	Links            []linkView
 	Edits            []editView
@@ -250,6 +246,15 @@ func host(u string) string {
 	return strings.TrimPrefix(p.Hostname(), "www.")
 }
 
+// editViewOf is an edit as the pages show it.
+func editViewOf(ed event.Edit, now time.Time) editView {
+	b := fmt.Sprint(ed.Bytes)
+	if ed.Bytes > 0 {
+		b = "+" + b
+	}
+	return editView{At: clock(ed.At, now), User: ed.User, Comment: ed.Comment, Bytes: b, Neg: ed.Bytes < 0}
+}
+
 // detail builds the expanded space of the event id, false if not held.
 func (l *Live) detail(id string, now time.Time) (detailView, bool) {
 	l.mu.RLock()
@@ -273,11 +278,9 @@ func (l *Live) detail(id string, now time.Time) (detailView, bool) {
 			sv.Links = append(sv.Links, linkView{URL: k.URL, Title: cmp.Or(k.Title, k.URL), Host: host(k.URL), Shares: k.Shares})
 		}
 		for i, ed := range s.Edits {
-			b := fmt.Sprint(ed.Bytes)
-			if ed.Bytes > 0 {
-				b = "+" + b
-			}
-			sv.Edits = append(sv.Edits, editView{At: clock(ed.At, now), User: ed.User, Comment: ed.Comment, Bytes: b, Neg: ed.Bytes < 0, Hidden: i >= shown})
+			v := editViewOf(ed, now)
+			v.Hidden = i >= shown
+			sv.Edits = append(sv.Edits, v)
 		}
 		sv.More = max(len(s.Posts), len(s.Edits)) - shown
 		d.Sightings = append(d.Sightings, sv)
@@ -288,7 +291,8 @@ func (l *Live) detail(id string, now time.Time) (detailView, bool) {
 // panelsView is the four panels under the strip.
 type panelsView struct {
 	Open, NewHour, WithWiki int
-	Rate                    template.HTML // events opened per hour today
+	PerHour                 []int         // events opened in each hour today
+	Rate                    template.HTML // PerHour as bars
 }
 
 // newWithin is how recent a "new" event in the panels is.
@@ -343,6 +347,7 @@ func (l *Live) panels(f filter, now time.Time) panelsView {
 		fmt.Fprintf(&b, `<g data-tip="%02d:00–%02d:00 · %d new"><rect x="%.1f" y="0" width="%.1f" height="26" fill="transparent"/><rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="%s"/></g>`,
 			i, i+1, n, float64(i)*w, w, float64(i)*w+1, 26-ht, max(w-2, 1), ht, fill)
 	}
+	p.PerHour = perHour
 	p.Rate = template.HTML(b.String()) // built from numbers only
 	return p
 }

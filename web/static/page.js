@@ -17,6 +17,16 @@ document.addEventListener("click", ev => {
   htmx.ajax("GET", "/event/" + encodeURIComponent(tr.dataset.id), { target: tr, swap: "afterend" });
 });
 
+// /#<event id> (the newspaper's Table link) opens that event's row. A row
+// the filter does not show is left alone.
+document.addEventListener("DOMContentLoaded", () => {
+  const id = decodeURIComponent(location.hash.slice(1));
+  const tr = id && document.querySelector(`tr.ev[data-id="${CSS.escape(id)}"]`);
+  if (!tr) return;
+  htmx.ajax("GET", "/event/" + encodeURIComponent(id), { target: tr, swap: "afterend" });
+  tr.scrollIntoView({ block: "start" });
+});
+
 // When a lost update stream reconnects, reload: the server keeps no backlog,
 // so the page missed whatever changed meanwhile.
 let connected = false;

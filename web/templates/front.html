@@ -1,0 +1,30 @@
+{{define "frontstory"}}<div class="kick">{{.Category}}</div><h2><a href="/front/{{.ID}}">{{.Title}}</a></h2>{{with .Summary}}<p>{{.}}</p>{{end}}{{if .Quotes}}<div class="quotes"><div class="kick">On Bluesky</div>{{range .Quotes}}<blockquote>“{{.}}”</blockquote>{{end}}</div>{{end}}<div class="fig">{{.Spark}}</div><div class="say">{{.Sentence}}</div>{{end}}
+
+{{define "weather"}}<div class="wx"><div><b>{{.Word}}</b><span>{{.NewHour}} new {{if eq .NewHour 1}}story{{else}}stories{{end}} in the last hour{{with .Average}}; {{.}} is the hourly average today{{end}}</span></div><div class="bars">{{range .Bars}}<i style="height:{{.Height}}px" title="{{.Tip}}"></i>{{end}}</div><div><span>{{.Open}} open · {{.Rising}} rising</span><span>Bluesky {{.Bsky}}/s · Wikipedia {{.Wiki}}/s</span></div></div>
+{{if .LagIsHigh}}<div class="late">Late edition: running {{.Lag}} behind</div>{{end}}{{end}}
+
+{{define "front"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Embercast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,800;1,800&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&family=Inter:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/front.css">
+<script src="/static/front.js" defer></script>
+</head>
+<body>
+<div id="edition" hidden><span></span> <a href="/front">Get the new edition</a></div>
+<div class="wrap" id="front" data-ids="{{.IDs}}">
+<header><span>{{.Date}}</span><h1>The Embercast</h1><span>{{.Count}} stories · {{.Clock}} edition<nav class="sw"><b>Front page</b> | <a href="/">Table</a></nav></span></header>
+{{template "weather" .Weather}}
+{{if .Lead}}<div class="top"><article class="lead">{{template "frontstory" .Lead}}</article><div class="side">{{range .Side}}<article>{{template "frontstory" .}}</article>{{end}}</div></div>
+{{if .Mid}}<div class="mid">{{range .Mid}}<article>{{template "frontstory" .}}</article>{{end}}</div>{{end}}
+{{else}}<p class="empty">No stories with posts right now.</p>{{end}}
+<div class="secs">{{range .Sections}}<section><h3>{{.Name}}</h3><ul>{{range .Stories}}
+<li><b><a href="/front/{{.ID}}">{{.Title}}</a></b><div class="row"><div class="fig">{{.Spark}}</div><div class="meta">{{.Since}}{{if .Quiet}} · quiet now{{else}}{{with .Burst}} · <b>{{.}}</b>{{end}}{{with .Posts}} · {{.}} posts/h{{end}}{{with .Edits}} · {{.}} edits/h{{end}}{{end}}</div></div></li>{{end}}
+</ul></section>{{end}}</div>
+</div>
+</body>
+</html>{{end}}

@@ -1,6 +1,7 @@
 // Package web serves the Today page: the open events as a table, newest
-// first, with live updates over server-sent events. It only displays; the
-// model (Live) is fed from the topics by the caller.
+// first, with live updates over server-sent events; and the front page: the
+// same events as a newspaper. It only displays; the model (Live) is fed from
+// the topics by the caller.
 package web
 
 import (
@@ -133,6 +134,9 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /{$}", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
 	mux.HandleFunc("GET /updates", s.updates)
+	mux.HandleFunc("GET /front", s.front)
+	mux.HandleFunc("GET /front/edition", s.frontEdition)
+	mux.HandleFunc("GET /front/{id}", s.story)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	metrics.Mount(mux)

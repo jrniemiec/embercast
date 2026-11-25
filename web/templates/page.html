@@ -27,7 +27,7 @@
   <table>
     <thead><tr>
       <th data-qtip="When it started; B or W: first source">First seen</th><th data-qtip="Headline and key names">Event</th><th class="hide-m" data-qtip="Related page; from: when its edits spiked">Wikipedia</th><th class="hide-m" data-qtip="Topic, as the LLM assigns it">Category</th><th class="hide-m" data-qtip="Story type, as the LLM assigns it">Kind</th>
-      <th data-qtip="B Bluesky, W Wikipedia; dim: no longer active">Sources</th><th data-qtip="Bars: burst score; ticks: Wikipedia edits">Last 6 h</th><th class="r" data-qtip="Posts in the last 15 min ÷ expected; amber over 12">Burst</th><th class="r" data-qtip="Posts in the last hour">Posts/h</th><th class="r hide-m" data-qtip="Wikipedia edits in the last hour">Edits/h</th>
+      <th data-qtip="B Bluesky, W Wikipedia; dim: no longer active">Sources</th><th data-qtip="Bars: burst score; ticks: Wikipedia edits">Last 6 h</th><th class="r" data-qtip="Posts in the last 15 min ÷ expected; amber over 12; —: quiet now">Burst</th><th class="r" data-qtip="Posts in the last hour, active topics; —: none active">Posts/h</th><th class="r hide-m" data-qtip="Wikipedia edits in the last hour, active pages; —: none active">Edits/h</th>
       <th class="r hide-m" data-qtip="{{if .Closed}}When it ended{{else}}Since its last change{{end}}">{{if .Closed}}Closed{{else}}Updated{{end}}</th>
     </tr></thead>
     <tbody sse-swap="new" hx-swap="afterbegin">{{range .Rows}}{{template "row" .}}{{end}}</tbody>

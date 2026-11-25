@@ -1,0 +1,36 @@
+{{define "storypost"}}<li><p>{{.Text}}</p><div class="pl">{{with .URL}}<a href="{{.}}" target="_blank" rel="noopener">View on Bluesky ↗</a>{{end}}{{if .CardURL}}<a href="{{.CardURL}}" target="_blank" rel="noopener">{{.CardTitle}} ↗</a>{{end}}</div></li>{{end}}
+
+{{define "story"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}} · The Embercast</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,800;1,800&family=Source+Serif+4:ital,wght@0,400;0,600;1,400&family=Inter:wght@500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/front.css">
+<script src="/static/front.js" defer></script>
+</head>
+<body>
+<div class="wrap" id="inside">
+<nav class="bar"><a id="home" href="/front">← Front page</a><span>The Embercast</span><span>{{with .Prev}}<a id="prev" href="/front/{{.}}">← Previous</a>{{end}}{{with .Next}}<a id="next" href="/front/{{.}}">Next →</a>{{end}}<nav class="sw"><b>Front page</b> | <a href="/{{with .ID}}#{{.}}{{end}}">Table</a></nav></span></nav>
+<article id="art">
+{{if .Gone}}<h1>{{.Title}}</h1><p class="sum">It closed, or became part of another story.</p>{{else}}
+<div class="kick">{{.Category}}</div><h1>{{.Title}}</h1>
+{{with .Summary}}<p class="sum">{{.}}</p>{{end}}{{if .Mixed}}<p class="meta">May cover more than one story.</p>{{end}}
+<div class="say">{{.Sentence}}</div>
+{{if .Chart}}<div class="chart"><div class="fig">{{.Spark}}</div>{{range .Marks}}<span class="mk{{if .Wiki}} wk{{end}}{{if .Right}} r{{end}}" style="left:{{.Left}}%">{{.Label}}</span>{{end}}</div>
+<div class="axis"><span>6 h ago</span><span>4 h</span><span>2 h</span><span>now</span></div>{{end}}
+<div class="two">
+<main>{{if .Posts}}<h3>What people are saying</h3><ul>{{range .Posts}}{{if not .Hidden}}{{template "storypost" .}}{{end}}{{end}}</ul>
+{{if .MorePosts}}<details><summary>Show {{.MorePosts}} more</summary><ul>{{range .Posts}}{{if .Hidden}}{{template "storypost" .}}{{end}}{{end}}</ul></details>{{end}}{{end}}</main>
+<aside><div class="facts"><h3>In figures</h3><dl>{{range .Facts}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl></div>
+{{if .Links}}<h3>Most shared links</h3><ul>{{range .Links}}<li><a class="lk" href="{{.URL}}" target="_blank" rel="noopener">{{.Title}}</a><div class="meta">{{.Host}}{{if .Shares}} · shared by {{.Shares}}{{end}}</div></li>{{end}}</ul>{{end}}
+{{range .Pages}}<h3>On Wikipedia</h3>{{if .URL}}<a class="lk" href="{{.URL}}" target="_blank" rel="noopener">{{.Title}} ↗</a>{{else}}<b>{{.Title}}</b>{{end}}{{with .Desc}}<p>{{.}}</p>{{end}}<div class="meta">{{.Edits}} edits/h{{if .Ended}}, ended{{end}}</div>{{if .Newest}}<ul class="eds">{{range .Newest}}<li><span class="m">{{.At}}</span>{{.User}} — {{if .Comment}}{{.Comment}}{{else}}<i>no comment</i>{{end}} <span class="bytes">{{.Bytes}}</span></li>{{end}}</ul>{{end}}{{end}}
+{{if gt .TopicCount 1}}<h3>Made of {{.TopicCount}} topics</h3><ul class="tp">{{range .Topics}}<li{{if .Ended}} class="off"{{end}}>{{.Title}}<span class="meta">{{.Posts}} posts/h{{if .Ended}}, ended{{end}}</span></li>{{end}}</ul>{{if .MoreTopics}}<div class="meta">and {{.MoreTopics}} more</div>{{end}}{{end}}
+</aside>
+</div>{{end}}
+</article>
+</div>
+</body>
+</html>{{end}}

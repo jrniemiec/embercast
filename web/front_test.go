@@ -1,0 +1,131 @@
+package web
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jrniemiec/embercast/event"
+	"github.com/jrniemiec/embercast/internal/elog"
+)
+
+// story returns an open event with one Bluesky sighting.
+func story(id, kind, category string, voices int, active bool) *event.Event {
+	e := ev(id, event.Unconfirmed, kind, now.Add(-time.Hour))
+	e.Title, e.Category, e.FirstSource = "Title "+id, category, "bsky"
+	e.Sightings = []event.Sighting{{Source: "bsky", Ref: id, Title: id, FirstSeen: e.FirstSeen, LastSeen: now,
+		Size: 2 * voices, Voices: voices, Burst: 2, Active: active,
+		Posts: []event.Post{{Text: "a post long enough to quote <b>", URL: "https://bsky.app/x"}}}}
+	return e
+}
+
+func TestSentence(t *testing.T) {
+	e := story("a", "news", "", 52, true)
+	if got, want := sentence(e, tallyOf(e), now), "Since 2:00 pm. Twice the usual chatter; 52 voices."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	e.Sightings = append(e.Sightings, event.Sighting{Source: "wiki", Ref: "P", Voices: 2, Size: 9, Active: true},
+		event.Sighting{Source: "bsky", Ref: "b", Voices: 900, Size: 900, Burst: 9})
+	if got, want := sentence(e, tallyOf(e), now), "Since 2:00 pm. Twice the usual chatter; 52 voices on the largest topic. Two editors at work on Wikipedia."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	q := story("q", "news", "", 52, false)
+	if got, want := sentence(q, tallyOf(q), now), "Since 2:00 pm. Quiet now."; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFrontLayout(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now)
+	l.ApplyEvent(story("small", "news", "sports", 30, true)) // ranks first among news, too small to lead
+	l.ApplyEvent(story("meme", "meme", "sports", 400, true))
+	l.ApplyEvent(story("quiet", "news", "sports", 900, false))
+	l.ApplyEvent(story("spam", "spam", "sports", 999, true))
+	w := ev("wiki", event.Unconfirmed, "", now)
+	w.Sightings = []event.Sighting{{Source: "wiki", Ref: "P", Title: "P", Voices: 99, Active: true, LastSeen: now}}
+	l.ApplyEvent(w)
+	if got, want := strings.Join(l.frontIDs(), " "), "meme small quiet wiki"; got != want {
+		t.Errorf("order %q, want %q", got, want)
+	}
+	// Wikipedia joining makes a small one fit to lead.
+	s := story("small", "news", "sports", 30, true)
+	s.Sightings = append(s.Sightings, event.Sighting{Source: "wiki", Ref: "Q", Title: "Q", Voices: 2, Active: true})
+	l.ApplyEvent(s)
+	if got := l.frontIDs(); got[0] != "small" {
+		t.Errorf("lead %q, want small", got[0])
+	}
+}
+
+func TestFrontSections(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now)
+	for i := range 9 {
+		l.ApplyEvent(story("top"+string(rune('0'+i)), "news", "x", 900, true))
+	}
+	for _, id := range []string{"a", "b", "c"} {
+		l.ApplyEvent(story(id, "news", "sports", 10, true))
+	}
+	l.ApplyEvent(story("d", "news", "science", 10, true)) // alone in its category
+	v := l.front(stripView{}, now)
+	if len(v.Side) != 4 || len(v.Mid) != 4 || v.Count != 13 {
+		t.Fatalf("side %d, mid %d, count %d", len(v.Side), len(v.Mid), v.Count)
+	}
+	if len(v.Sections) != 2 || v.Sections[0].Name != "sports" || v.Sections[1].Name != "other" {
+		t.Errorf("sections: %+v", v.Sections)
+	}
+}
+
+func TestWeather(t *testing.T) {
+	w := weather(panelsView{NewHour: 8, PerHour: []int{2, 4, 6, 1}}, stripView{})
+	if w.Word != "Blazing" || w.Average != "4" || len(w.Bars) != 4 || w.Bars[2].Height != 24 {
+		t.Errorf("%+v", w)
+	}
+	if w := weather(panelsView{NewHour: 8, PerHour: []int{1}}, stripView{}); w.Word != "Steady" || w.Average != "" {
+		t.Errorf("first hour: %+v", w)
+	}
+}
+
+// The pages render, escape post text, and answer 404 for a story not held.
+func TestFrontPages(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now)
+	l.ApplyEvent(story("e1", "news", "sports", 60, true))
+	l.ApplyEvent(story("e2", "news", "sports", 50, true))
+	s, err := NewServer(Config{}, l, elog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /event/{id}", s.event)
+	mux.HandleFunc("GET /front", s.front)
+	mux.HandleFunc("GET /front/edition", s.frontEdition)
+	mux.HandleFunc("GET /front/{id}", s.story)
+	get := func(url string) (int, string) {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		return w.Code, w.Body.String()
+	}
+	for _, c := range []struct {
+		url  string
+		code int
+		want []string
+	}{
+		{"/", 200, []string{`<a href="/front">Front page</a>`, `data-id="e1"`}},
+		{"/event/e1", 200, []string{`href="/front/e1"`}},
+		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/">Table</a>`, "</html>"}},
+		{"/front/edition", 200, []string{"e1 e2"}},
+		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/#e1">Table</a>`, "quote &lt;b&gt;", "</html>"}},
+		{"/front/nope", 404, []string{"This story has ended", `<a href="/">Table</a>`, "</html>"}},
+	} {
+		code, body := get(c.url)
+		if code != c.code {
+			t.Errorf("%s: code %d, want %d", c.url, code, c.code)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: no %q", c.url, w)
+			}
+		}
+	}
+}

@@ -82,6 +82,28 @@ func TestRowsNewestFirstAndPrune(t *testing.T) {
 	}
 }
 
+// An open event's numbers count active sightings only; a closed one's, all.
+func TestRowCountsActive(t *testing.T) {
+	now := time.Now()
+	e := &event.Event{ID: "e", State: event.Unconfirmed, FirstSeen: now, UpdatedAt: now, Sightings: []event.Sighting{
+		{Source: "bsky", Ref: "a", Size: 100, Burst: 2, Active: true},
+		{Source: "bsky", Ref: "b", Size: 900, Burst: 20},
+		{Source: "wiki", Ref: "P", Title: "P", Size: 7, Burst: 5},
+	}}
+	l := NewLive(6*time.Hour, nil, now)
+	if r := l.rowOf(e, now, now); r.Posts != "100" || r.Edits != "" || r.Burst != "2.0" || r.BurstHi || !r.HasW || r.WActive {
+		t.Errorf("open: %+v", r)
+	}
+	e.Sightings[0].Active = false
+	if r := l.rowOf(e, now, now); r.Posts != "" || r.Burst != "" {
+		t.Errorf("open, quiet: posts %q burst %q", r.Posts, r.Burst)
+	}
+	e.State = event.Closed
+	if r := l.rowOf(e, now, now); r.Posts != "1,000" || r.Edits != "7" || r.Burst != "20.0" {
+		t.Errorf("closed: posts %q edits %q burst %q", r.Posts, r.Edits, r.Burst)
+	}
+}
+
 func TestComma(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 999: "999", 1000: "1,000", 1234567: "1,234,567", -1234: "-1,234"} {
 		if got := comma(n); got != want {

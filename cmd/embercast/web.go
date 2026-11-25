@@ -23,7 +23,8 @@ const webUsage = `usage: embercast web [flags]
 Serves the Today page at %s until Ctrl-C: every open event as a table row,
 newest first, with live updates over server-sent events. Clicking a row
 shows its summary, posts, shared links and Wikipedia edits. "closed today"
-lists the confirmed events that closed today.
+lists the confirmed events that closed today. /front shows the same open
+events as a newspaper, with a page per story.
 
 At start it reads the whole -events topic (compacted), the last %s of -in
 (clusters) and -edits (the sparklines, web.series_window) and today's -calls

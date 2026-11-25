@@ -154,3 +154,10 @@ footer .snap { margin-left: auto; }
 a[data-qtip] { cursor: pointer; }
 .notips [data-qtip]:not(a) { cursor: inherit; }
 .filters .tips { margin-left: 10px; }
+
+/* ---------- the Front page | Table switch ---------- */
+.sw { display: inline; margin-right: 18px; color: var(--faint); }
+.sw a { color: var(--muted); text-decoration: none; }
+.sw a:hover { color: var(--link-hover); }
+.sw b { color: var(--text); font-weight: 600; }
+.asstory { font: 500 11px var(--mono); margin-left: 10px; }
