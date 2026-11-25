@@ -57,7 +57,7 @@ func TestWindowIndexes(t *testing.T) {
 func TestWindowAdvanceDropsClosed(t *testing.T) {
 	w := NewWindow(DefaultConfig())
 	lone := open(t, w, cluster("a", []string{"United Airlines"}, t0, false), t0)
-	later := open(t, w, cluster("b", []string{"United Airlines"}, t0.Add(2*time.Hour), true), t0.Add(2*time.Hour))
+	later := open(t, w, cluster("b", []string{"United Airlines"}, t0.Add(2*time.Hour), false), t0.Add(2*time.Hour))
 	if got := w.Sharing("airlines"); len(got) != 2 || got[0] != lone || got[1] != later {
 		t.Fatalf("Sharing oldest first: %v", got)
 	}

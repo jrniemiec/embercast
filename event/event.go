@@ -50,7 +50,7 @@ type Sighting struct {
 	Size      int       `json:"size"`       // posts or edits in its window
 	Voices    int       `json:"voices"`     // distinct authors or editors in its window
 	Burst     float64   `json:"burst"`      // burst score
-	Active    bool      `json:"active"`     // still rising or spiking
+	Active    bool      `json:"active"`     // still rising or spiking, and seen within FadeAfter
 	Vector    []float32 `json:"-"`          // unit length: a cluster's centroid, a page's text embedding; match only, not published
 
 	// What a person reads and clicks on the web page.

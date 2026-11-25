@@ -19,7 +19,7 @@ const (
 // Config sets the state machine's timeouts.
 type Config struct {
 	OpenWindow time.Duration // an unconfirmed event expires this long after it was first seen
-	FadeAfter  time.Duration // a confirmed event with no active sighting for this long fades
+	FadeAfter  time.Duration // a sighting not seen for this long is no longer active; a confirmed event with no active sighting for this long fades
 	CloseAfter time.Duration // a fading event quiet for this long closes
 }
 
@@ -105,12 +105,21 @@ func (e *Event) Add(s Sighting, now time.Time) (Change, error) {
 	return ChangeUpdated, nil
 }
 
-// Advance applies the timeouts at now: an unconfirmed event expires
+// Advance applies the timeouts at now: a sighting not seen for FadeAfter is
+// no longer active (its end message may never come: a cluster process that
+// restarts does not publish the ends it missed); an unconfirmed event expires
 // OpenWindow after it was first seen (after WindowFrom, if a merge set a
 // later start), a confirmed one with no active sighting fades after FadeAfter,
-// a fading one closes after CloseAfter. Times are event times, so a replay
+// a fading one closes after CloseAfter. If only sightings changed, it returns
+// ChangeUpdated. Times are event times, so a replay
 // gives the same states.
 func (e *Event) Advance(now time.Time, cfg Config) Change {
+	ch := ChangeNone
+	for i := range e.Sightings {
+		if s := &e.Sightings[i]; s.Active && now.Sub(s.LastSeen) >= cfg.FadeAfter {
+			s.Active, e.UpdatedAt, ch = false, now, ChangeUpdated
+		}
+	}
 	quiet := now.Sub(e.LastSeen())
 	switch {
 	case e.State == Unconfirmed && now.Sub(e.windowStart()) >= cfg.OpenWindow:
@@ -123,7 +132,7 @@ func (e *Event) Advance(now time.Time, cfg Config) Change {
 		e.State, e.ClosedAt, e.UpdatedAt = Closed, now, now
 		return ChangeClosed
 	}
-	return ChangeNone
+	return ch
 }
 
 // derive sets the fields that follow from the sightings: first seen and its

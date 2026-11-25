@@ -95,6 +95,31 @@ func TestFadesRefreshesCloses(t *testing.T) {
 	}
 }
 
+// A sighting whose end message never came stops being active after
+// FadeAfter, alone or with its event's fade.
+func TestStaleSightingInactive(t *testing.T) {
+	cfg := DefaultConfig()
+	late := t0.Add(20 * time.Minute)
+	e := Open(cluster("a", "news", "t", 50, t0, true), t0)
+	e.Add(wikiSpike(late, true), late)
+	if ch := e.Advance(e.Sightings[0].LastSeen.Add(29*time.Minute), cfg); ch != ChangeNone || !e.Sightings[0].Active {
+		t.Fatalf("before fade_after: %v, active %v", ch, e.Sightings[0].Active)
+	}
+	if ch := e.Advance(e.Sightings[0].LastSeen.Add(30*time.Minute), cfg); ch != ChangeUpdated || e.Sightings[0].Active || !e.Sightings[1].Active || e.State != Confirmed {
+		t.Fatalf("first stale: %v, sightings %v %v, %s", ch, e.Sightings[0].Active, e.Sightings[1].Active, e.State)
+	}
+	if ch := e.Advance(e.Sightings[0].LastSeen.Add(31*time.Minute), cfg); ch != ChangeNone {
+		t.Fatalf("reported again: %v", ch)
+	}
+	if ch := e.Advance(e.LastSeen().Add(30*time.Minute), cfg); ch != ChangeFaded || e.Active() || e.State != Fading {
+		t.Fatalf("both stale: %v, active %v, %s", ch, e.Active(), e.State)
+	}
+	back := late.Add(time.Hour)
+	if ch, _ := e.Add(cluster("a", "news", "t", 50, back, true), back); ch != ChangeRefreshed || !e.Active() {
+		t.Errorf("seen again: %v, active %v", ch, e.Active())
+	}
+}
+
 func TestRankOrder(t *testing.T) {
 	now := t0.Add(time.Hour)
 	confirmed := Open(wikiSpike(t0, true), t0)

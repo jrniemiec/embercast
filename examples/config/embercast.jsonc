@@ -242,7 +242,7 @@
     // Unconfirmed events expire this long after first seen: Wikipedia was
     // hours ahead of Bluesky on one story and ~15 h behind on another.
     "open_window": "12h0m0s",
-    "fade_after": "30m0s",  // confirmed, no sighting rising or spiking for this long: fading
+    "fade_after": "30m0s",  // sighting not seen for this long: no longer active; confirmed, none active this long: fading
     "close_after": "6h0m0s", // fading and quiet for this long: closed
   },
 
