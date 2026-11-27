@@ -64,6 +64,7 @@ grafana-config:
 	@[ -f $(GRAFANA_INI).orig ] || cp $(GRAFANA_INI) $(GRAFANA_INI).orig
 	@mkdir -p deploy/grafana/provisioning/plugins deploy/grafana/provisioning/alerting
 	sed -i '' 's|^;*provisioning = .*|provisioning = $(CURDIR)/deploy/grafana/provisioning|' $(GRAFANA_INI)
+	sed -i '' 's|^;*http_addr =.*|http_addr = 0.0.0.0|' $(GRAFANA_INI) # all addresses: the defaults bind 127.0.0.1, and an empty value keeps that
 	@printf '%s\n' \
 		'# Written by make grafana-config; do not edit.' \
 		'apiVersion: 1' \

@@ -97,7 +97,7 @@ func TestFrontPages(t *testing.T) {
 	}
 	s.tickStrip(now)
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /{$}", s.front)
 	mux.HandleFunc("GET /table", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
 	mux.HandleFunc("GET /front", s.front)
@@ -113,13 +113,13 @@ func TestFrontPages(t *testing.T) {
 		code int
 		want []string
 	}{
-		{"/", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`}},
-		{"/table", 200, []string{`data-id="e1"`}},
+		{"/", 200, []string{`data-ids="e1 e2"`, `<a href="/table">Table</a>`}},
+		{"/table", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`, `href="/table?view=closed"`}},
 		{"/event/e1", 200, []string{`href="/front/e1"`}},
-		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/">Table</a>`, "</html>"}},
+		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/table">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},
-		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/#e1">Table</a>`, "quote &lt;b&gt;", "</html>"}},
-		{"/front/nope", 404, []string{"This story has ended", `<a href="/">Table</a>`, "</html>"}},
+		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/table#e1">Table</a>`, "quote &lt;b&gt;", "</html>"}},
+		{"/front/nope", 404, []string{"This story has ended", `<a href="/table">Table</a>`, "</html>"}},
 	} {
 		code, body := get(c.url)
 		if code != c.code {

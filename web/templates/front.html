@@ -16,7 +16,7 @@
 </head>
 <body>
 <div class="wrap" id="front" data-ids="{{.IDs}}" data-clock="{{.Clock}}">
-<header><span>{{.Date}}</span><h1>The Embercast<span id="edition" hidden><b></b><a href="/front">Reload</a></span></h1><span>{{.Count}} stories · {{.Clock}} edition<nav class="sw"><b>Front page</b> | <a href="/">Table</a></nav></span></header>
+<header><span>{{.Date}}</span><h1>The Embercast<span id="edition" hidden><b></b><a href="/front">Reload</a></span></h1><span>{{.Count}} stories · {{.Clock}} edition<nav class="sw"><b>Front page</b> | <a href="/table">Table</a></nav></span></header>
 {{template "weather" .Weather}}
 {{if .Lead}}<div class="top"><article class="lead">{{template "frontstory" .Lead}}</article><div class="side">{{range .Side}}<article>{{template "frontstory" .}}</article>{{end}}</div></div>
 {{if .Mid}}<div class="mid">{{range .Mid}}<article>{{template "frontstory" .}}</article>{{end}}</div>{{end}}

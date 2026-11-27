@@ -28,7 +28,7 @@ const (
 	DefaultAddr         = ":8080"
 	DefaultSeriesWindow = 6 * time.Hour
 	DefaultStripEvery   = 5 * time.Second
-	DefaultGrafana      = "http://localhost:3000/d/embercast-pipeline" // the Pipeline health dashboard
+	DefaultGrafana      = "http://mini.local:3000/d/embercast-pipeline" // the Pipeline health dashboard
 )
 
 // Timings that need no config.
@@ -133,7 +133,7 @@ func (s *Server) ApplyEvent(e *event.Event) {
 // StripEvery and pruning the model every minute.
 func (s *Server) Run(ctx context.Context) error {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.page)
+	mux.HandleFunc("GET /{$}", s.front)
 	mux.HandleFunc("GET /table", s.page)
 	mux.HandleFunc("GET /event/{id}", s.event)
 	mux.HandleFunc("GET /updates", s.updates)
@@ -269,10 +269,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		Since: clock(lastVisit, now), Closed: f.View == ViewClosed}
 	for _, v := range []struct{ View, Label, Tip string }{
 		{ViewOpen, "open", "Events in progress"}, {ViewClosed, "closed today", "Confirmed events that ended today"}} {
-		pv.Views = append(pv.Views, chip{v.Label, "/" + filter{v.View, f.Kind}.query(), v.Tip, v.View == f.View})
+		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{v.View, f.Kind}.query(), v.Tip, v.View == f.View})
 	}
 	for _, k := range kindChips {
-		pv.Kinds = append(pv.Kinds, chip{k.Label, "/" + filter{f.View, k.Kind}.query(), k.Tip, k.Kind == f.Kind})
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{f.View, k.Kind}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	for _, row := range pv.Rows {
 		if row.New {

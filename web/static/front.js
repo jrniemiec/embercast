@@ -27,8 +27,9 @@ if (front) {
 const home = document.getElementById("home");
 if (home) {
   const fronts = location.origin + "/front";
-  if (document.referrer === fronts) sessionStorage.setItem("fromFront", "1");
-  else if (!document.referrer.startsWith(fronts + "/")) sessionStorage.removeItem("fromFront");
+  const ref = document.referrer;
+  if (ref === fronts || ref === location.origin + "/") sessionStorage.setItem("fromFront", "1");
+  else if (!ref.startsWith(fronts + "/")) sessionStorage.removeItem("fromFront");
   const plain = ev => !(ev.metaKey || ev.ctrlKey || ev.shiftKey);
   home.addEventListener("click", ev => {
     if (plain(ev) && sessionStorage.getItem("fromFront") && history.length > 1) {
