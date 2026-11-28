@@ -270,110 +270,169 @@ monitoring() {
 	fi
 }
 
-# show_pipeline draws the running pipeline from ps alone: every bin/embercast-*
+# show_pipeline draws the running pipeline from ps: every bin/embercast-*
 # process, what it reads and writes, then each topic with its writers and
-# readers, in pipeline order, then a diagram per env. -calls is an output of cluster and match, and
-# an input of web, like its -events, -edits and -posts.
+# readers, in pipeline order, then one picture of all envs. A process is
+# named by its PROCS entry when its command line is one (else by its
+# command). -calls is an output of cluster and match, and an input of web,
+# like its -events, -edits and -posts.
 show_pipeline() {
-	ps -axo pid=,args= | awk '$2 ~ /^bin\/embercast-/' | awk '
-	# The diagram, one block per env. Main lines run from each source (a
-	# process with no input, or whose inputs come from another env) along
-	# the output read by a process that writes on, so archive and web do
-	# not end a chain early. A chain that reaches a process already drawn
-	# joins it (┐ ├ ┘); edges not on a main line go under "other readers".
-	# Lines are built in ASCII ("->" arrow, "=" line, "{|}!" corners) so
-	# lengths are character counts, and drawn in box characters at print.
+	local id pid c names="" dirs=""
+	for id in $(ids); do
+		pid=$(pid_of "$id")
+		[ -n "$pid" ] && names="$names $pid=$(name_of "$id")"
+	done
+	# paths.archive_dir of each config in use: where work archive writes
+	# when its command line has no -dir
+	for c in $(ps -axo args= | awk '$1 ~ /^bin\/embercast-/' | grep -o -- '-config [^ ]*' | awk '{ print $2 }' | sort -u); do
+		dirs="$dirs $c=$(bin/embercast -config "$c" config 2>/dev/null | jq -r '.paths.archive_dir // empty')"
+	done
+	# colour only on a terminal, and not with NO_COLOR set (no-color.org)
+	local color=0
+	[ -t 1 ] && [ -z "${NO_COLOR:-}" ] && color=1
+	ps -axo pid=,args= | awk '$2 ~ /^bin\/embercast-/' | awk -v names="$names" -v dirs="$dirs" -v color="$color" '
+	# The picture: every env in one drawing, each process named as in
+	# PROCS, in brackets ("(env)" when not prod). The longest chain from the first source
+	# is the middle line; each topic fans out to all its readers (┬ ├ └), a
+	# reader that writes on continues to the right, and a process or topic
+	# reached again is joined from its row (┘ ┐). The branches of the first source
+	# go up, the other sources and theirs go down. A process with no output
+	# (web) is drawn under each topic it reads; an archive ends in its
+	# directory of Parquet files. -calls topics
+	# (llm.calls, written by many) are listed under the drawing instead.
+	# Cells are kept per row and column: label characters in TX, line ends
+	# in FU FD FL FR (up down left right), turned into box characters at print.
 	function has(list, t,   k, a, j) { k = split(list, a, ","); for (j = 1; j <= k; j++) if (a[j] == t) return 1; return 0 }
-	function lab(p, e) { return PW[p] (PE[p] == e ? "" : " (" PE[p] ")") }
-	function cont(q, e,   k, a, j, r) {
-		k = split(PO[q], a, ",")
-		for (j = 1; j <= k; j++) for (r = 1; r <= n; r++) if (PE[r] == e && has(PI[r], a[j])) return 1
-		return 0
+	function plab(p) { return "[" PN[p] (PE[p] == "prod" ? "" : " (" PE[p] ")") "]" }
+	function node(key, label) { if (!(key in NID)) { NID[key] = ++NN; NL[NN] = label; NX[NN] = 1; NENV[NN] = "prod"; NK[NN] = substr(key, 1, 1); SN[NN] = label; gsub(/[][]/, "", SN[NN]) } return NID[key] }
+	function edge(a, b) { EA[++NE] = a; EB[NE] = b; CH[a, ++NC[a]] = b; IND[b]++ }
+	function gap(a) { return NC[a] > 1 ? 6 : 4 }
+	function endc(a) { return NX[a] + length(NL[a]) }
+	function mark(r, c) { if (!(r in MAXC) || c > MAXC[r]) MAXC[r] = c }
+	function hl(r, c1, c2,   c) { for (c = c1; c <= c2; c++) { FL[r, c] = 1; FR[r, c] = 1; mark(r, c) } }
+	function vl(c, r1, r2,   r, lo, hi) {
+		lo = r1 < r2 ? r1 : r2; hi = r1 < r2 ? r2 : r1
+		for (r = lo; r <= hi; r++) { if (r > lo) FU[r, c] = 1; if (r < hi) FD[r, c] = 1; mark(r, c) }
 	}
-	function step(p, e,   k, a, j, r, best, sc) {
-		NT = ""; NQ = 0; best = 0
-		k = split(PO[p], a, ",")
-		for (j = 1; j <= k; j++) for (r = 1; r <= n; r++) if (PE[r] == e && has(PI[r], a[j])) {
-			sc = cont(r, e) ? 2 : 1
-			if (sc > best) { best = sc; NT = a[j]; NQ = r }
+	function arrow(r, c) { TX[r, c] = "▶"; mark(r, c) }
+	function place(a, r,   i) { ROW[a] = r; NP[a] = 1; for (i = 1; i <= length(NL[a]); i++) { TX[r, NX[a] + i - 1] = substr(NL[a], i, 1); TK[r, NX[a] + i - 1] = NK[a]; mark(r, NX[a] + i - 1) } }
+	function same(a, b) { hl(ROW[a], endc(a) + 1, NX[b] - 3); arrow(ROW[a], NX[b] - 2) }
+	function branch(a, b,   c) {
+		c = endc(a) + 2
+		hl(ROW[a], c - 1, c - 1); FL[ROW[a], c] = 1
+		vl(c, ROW[a], ROW[b]); FR[ROW[b], c] = 1
+		hl(ROW[b], c + 1, NX[b] - 3); arrow(ROW[b], NX[b] - 2)
+	}
+	function merge(a, b,   m) { m = NX[b] - 4; hl(ROW[a], endc(a) + 1, m - 1); FL[ROW[a], m] = 1; vl(m, ROW[a], ROW[b]) }
+	function better(b, o) {
+		if (DEP[b] != DEP[o]) return DEP[b] > DEP[o]
+		if ((NENV[b] == "prod") != (NENV[o] == "prod")) return NENV[b] == "prod"
+		return SN[b] < SN[o]
+	}
+	function rank(b) { return ISP[b] && !NC[b] ? 0 : NENV[b] == "prod" ? 1 : 2 }
+	# lay draws a chain from a on row r, then queues the other children of
+	# its nodes, rightmost node first, so their rows sit nearest the chain.
+	function lay(a, r, dir,   m, i, k, b, cur, best, rk, nq) {
+		m = 0; cur = a
+		while (cur) {
+			place(cur, r); CHN[++m] = cur; best = 0
+			for (k = 1; k <= NC[cur]; k++) { b = CH[cur, k]; if (!(b in NP) && (!best || better(b, best))) best = b }
+			if (best) { SAME[cur] = best; SE[++NS] = cur }
+			cur = best
 		}
-		if (best == 0 && k > 0) NT = a[1]
+		nq = 0
+		for (i = m; i >= 1; i--) for (rk = 0; rk <= 2; rk++) for (k = 1; k <= NC[CHN[i]]; k++) {
+			b = CH[CHN[i], k]
+			if (b != SAME[CHN[i]] && rank(b) == rk) { QA[++nq] = CHN[i]; QB[nq] = b }
+		}
+		for (i = nq; i >= 1; i--) { SA[++sp] = QA[i]; SB[sp] = QB[i]; SD[sp] = dir }
 	}
-	function chainlen(p, e,   m, seen) {
-		m = 0; split("", seen)
-		while (p && !(p in seen)) { seen[p] = 1; m++; step(p, e); p = NQ }
-		return m
+	function drain(   a, b, d) {
+		while (sp > 0) {
+			a = SA[sp]; b = SB[sp]; d = SD[sp]; sp--
+			if (b in NP) { MA[++NM2] = a; MB[NM2] = b; continue }
+			BA[++NB] = a; BB[NB] = b
+			lay(b, d < 0 ? --TOP : ++BOT, d)
+		}
 	}
-	function draw(x) { gsub(/->/, "─▶", x); gsub(/=/, "─", x); gsub(/\{/, "┐", x); gsub(/\|/, "├", x); gsub(/\}/, "┘", x); gsub(/!/, "┤", x); print x }
-	function rep(c, m,   x) { x = ""; while (m-- > 0) x = x c; return x }
-	function items(c, from, to,   x, i) { x = ""; for (i = from; i <= to; i++) x = x (x == "" ? "" : " -> ") IT[c, i]; return x }
-	function diagram(e,   p, q, i, j, k, m, t, a, c, d, src, ns, x, g, J, L, M, pre, tail, ord, w, rd, wr, alone) {
+	function box(r, c,   u, d, l, x) {
+		u = (r, c) in FU; d = (r, c) in FD; l = (r, c) in FL; x = (r, c) in FR
+		if (u && d && l && x) return "┼"
+		if (u && d && x) return "├"
+		if (u && d && l) return "┤"
+		if (l && x && d) return "┬"
+		if (l && x && u) return "┴"
+		if (u && d) return "│"
+		if (d && x) return "┌"
+		if (d && l) return "┐"
+		if (u && x) return "└"
+		if (u && l) return "┘"
+		if (l || x) return "─"
+		if (u || d) return "│"
+		return " "
+	}
+	function picture(   p, i, j, k, a, t, ins, outs, pn, tn, ns, src, x, v, pass, r, c, s, w, side, alone) {
+		for (p = 1; p <= n; p++) {
+			ins = ""; outs = ""
+			k = split(PI[p], a, ",")
+			for (j = 1; j <= k; j++) if (a[j] in SIDE) CR[a[j]] = CR[a[j]] (CR[a[j]] == "" ? "" : ", ") plab(p) (p in FILE ? " ─▶ " FILE[p] : ""); else ins = ins (ins == "" ? "" : ",") a[j]
+			k = split(PO[p], a, ",")
+			for (j = 1; j <= k; j++) if (a[j] in SIDE) CW[a[j]] = CW[a[j]] (CW[a[j]] == "" ? "" : ", ") plab(p); else outs = outs (outs == "" ? "" : ",") a[j]
+			if (PI[p] == "" && PO[p] == "") { alone = alone (alone == "" ? "" : ", ") plab(p); continue }
+			if (ins == "" && outs == "") continue
+			if (outs == "" && !(p in FILE)) {
+				k = split(ins, a, ",")
+				for (j = 1; j <= k; j++) { tn = node("t:" a[j], a[j]); pn = node("l:" p ":" a[j], plab(p)); NENV[pn] = PE[p]; ISP[pn] = 1; edge(tn, pn) }
+				continue
+			}
+			pn = node("p:" p, plab(p)); NENV[pn] = PE[p]; ISP[pn] = 1
+			k = split(ins, a, ",")
+			for (j = 1; j <= k; j++) edge(node("t:" a[j], a[j]), pn)
+			k = split(outs, a, ",")
+			for (j = 1; j <= k; j++) edge(pn, node("t:" a[j], a[j]))
+			if (p in FILE) edge(pn, node("f:" FILE[p], FILE[p]))
+			if (ins == "") src[++ns] = pn
+		}
+		# DEP: the longest path below a node; NX: its column, far enough
+		# right of every node that feeds it, and two more for a node fed from
+		# several rows, so a join (┴ ┬) has a line on both sides.
+		for (pass = 0; pass < 30; pass++) for (i = 1; i <= NE; i++) {
+			if (DEP[EB[i]] + 1 > DEP[EA[i]]) DEP[EA[i]] = DEP[EB[i]] + 1
+			v = endc(EA[i]) + gap(EA[i]) + (IND[EB[i]] > 1 ? 2 : 0); if (v > NX[EB[i]]) NX[EB[i]] = v
+		}
+		for (i = 1; i <= ns; i++) for (j = i + 1; j <= ns; j++) if (better(src[j], src[i])) { x = src[i]; src[i] = src[j]; src[j] = x }
+		TOP = 0; BOT = 0; sp = 0
+		for (i = 1; i <= ns; i++) { lay(src[i], i == 1 ? 0 : ++BOT, i == 1 ? -1 : 1); drain() }
+		for (i = 1; i <= NS; i++) same(SE[i], SAME[SE[i]])
+		for (i = 1; i <= NB; i++) branch(BA[i], BB[i])
+		for (i = 1; i <= NM2; i++) merge(MA[i], MB[i])
 		print ""
-		print e
-		ns = 0; split("", src)
-		for (p = 1; p <= n; p++) if (PE[p] == e && PO[p] != "") {
-			k = split(PI[p], a, ","); m = 0
-			for (j = 1; j <= k; j++) for (q = 1; q <= n; q++) if (PE[q] == e && has(PO[q], a[j])) m = 1
-			if (!m) src[++ns] = p
-		}
-		for (i = 1; i <= ns; i++) for (j = i + 1; j <= ns; j++) if (chainlen(src[j], e) > chainlen(src[i], e)) { x = src[i]; src[i] = src[j]; src[j] = x }
-		split("", V); split("", IPOS); split("", JOIN); split("", CN); split("", DRAWN); split("", ONL); split("", DONE)
-		for (c = 1; c <= ns; c++) {
-			p = src[c]; m = 0
-			if (PI[p] != "") {
-				split(PI[p], a, ","); t = a[1]
-				for (q = 1; q <= n; q++) if (has(PO[q], t)) { IT[c, ++m] = lab(q, e); break }
-				IT[c, ++m] = t; DRAWN[t, p] = 1; ONL[t] = 1
+		print "pipeline"
+		for (r = TOP; r <= BOT; r++) {
+			s = ""
+			s = ""; k = ""
+			for (c = 0; c <= MAXC[r]; c++) {
+				x = ((r, c) in TK) ? TK[r, c] : ""
+				if (color && x != k) { s = s (k != "" ? "\033[0m" : "") (x in SGR ? SGR[x] : ""); k = x }
+				s = s ((r, c) in TX ? TX[r, c] : box(r, c))
 			}
-			while (p) {
-				if (p in V) { JOIN[c] = p; break }
-				V[p] = c; IT[c, ++m] = lab(p, e); IPOS[p] = m
-				step(p, e)
-				if (NT == "") break
-				IT[c, ++m] = NT; ONL[NT] = 1
-				if (NQ) DRAWN[NT, NQ] = 1
-				p = NQ
-			}
-			CN[c] = m
+			if (color && k != "") s = s "\033[0m"
+			sub(/ +$/, "", s); print s
 		}
-		for (c = 1; c <= ns; c++) {
-			if (c in JOIN) continue
-			J = 0; g = 0
-			for (k = c + 1; k <= ns; k++) if ((k in JOIN) && V[JOIN[k]] == c && (J == 0 || JOIN[k] == J)) { J = JOIN[k]; L[++g] = k }
-			if (!J) { draw(" " items(c, 1, CN[c])); continue }
-			pre[0] = items(c, 1, IPOS[J] - 1); M = length(pre[0])
-			for (k = 1; k <= g; k++) { pre[k] = items(L[k], 1, CN[L[k]]); if (length(pre[k]) > M) M = length(pre[k]) }
-			tail = items(c, IPOS[J], CN[c])
-			draw(" " pre[0] " " rep("=", M - length(pre[0])) "={")
-			draw(" " rep(" ", M + 2) "|-> " tail)
-			for (k = 1; k <= g; k++) { draw(" " pre[k] " " rep("=", M - length(pre[k])) "=" (k == g ? "}" : "!")); DONE[L[k]] = 1 }
-		}
-		# a join this layout cannot draw (two joins on one chain, or into a
-		# chain that itself joins): a straight line to the process, marked
-		for (c = 1; c <= ns; c++) if ((c in JOIN) && !(c in DONE)) draw(" " items(c, 1, CN[c]) " -> " lab(JOIN[c], e) " (above)")
-		# other readers: topics this env writes, with readers not on a main line
-		w = 0; m = 0
-		for (d = 0; d < 10; d++) {
-			k = split(line[d], ord, "\n") - 1
-			for (i = 1; i <= k; i++) for (j = i + 1; j <= k; j++) if (ord[j] < ord[i]) { x = ord[i]; ord[i] = ord[j]; ord[j] = x }
-			for (i = 1; i <= k; i++) {
-				t = ord[i]; rd = ""; wr = ""
-				for (p = 1; p <= n; p++) if (PE[p] == e && has(PO[p], t)) wr = wr (wr == "" ? "" : ", ") lab(p, e)
-				if (wr == "") continue
-				for (q = 1; q <= n; q++) if (has(PI[q], t) && !((t, q) in DRAWN)) rd = rd (rd == "" ? "" : ", ") lab(q, e)
-				if (rd == "" && (t in ONL)) continue
-				OT[++m] = t; OR[m] = (rd == "" ? "-" : rd); OW[m] = (t in ONL ? "" : "   (written by " wr ")")
-				if (length(t) > w) w = length(t)
-			}
-		}
-		alone = ""
-		for (p = 1; p <= n; p++) if (PE[p] == e && PI[p] == "" && PO[p] == "") alone = alone (alone == "" ? "" : ", ") PW[p]
-		if (m || alone != "") { print ""; print "  other readers" }
-		for (i = 1; i <= m; i++) draw(sprintf("   %-" w "s -> %s%s", OT[i], OR[i], OW[i]))
-		if (alone != "") print "   no topics: " alone
+		w = 0
+		for (t in SIDE) if (length(t) > w) w = length(t)
+		for (t in SIDE) { if (!side++) print ""; printf "   %-" w "s ─▶ %s   (written by %s)\n", t, (t in CR ? CR[t] : "-"), (t in CW ? CW[t] : "-") }
+		if (alone != "") { print ""; print "   no topics: " alone }
+	}
+	BEGIN {
+		# terminal colours: processes bold, topics cyan, archive files dim;
+		# keys are the node kinds (l: a leaf process, drawn once per input)
+		SGR["p"] = SGR["l"] = "\033[1m"; SGR["t"] = "\033[36m"; SGR["f"] = "\033[2m"
+		k = split(names, a, " "); for (j = 1; j <= k; j++) { split(a[j], b, "="); NAME[b[1]] = b[2] }
+		k = split(dirs, a, " "); for (j = 1; j <= k; j++) { split(a[j], b, "="); ADIR[b[1]] = b[2] }
 	}
 	{
-		pid = $1; words = ""; env = "-"; cfg = "-"; ins = ""; out = ""
+		pid = $1; words = ""; env = "-"; cfg = "-"; cfgp = ""; dir = ""; ins = ""; out = ""
 		for (i = 3; i <= NF && $i !~ /^-/; i++) words = words (words == "" ? "" : " ") $i
 		if (words ~ /^work archive /) { split(words, w, " "); ins = w[3]; words = "work archive" }
 		for (; i <= NF; i++) {
@@ -382,14 +441,22 @@ show_pipeline() {
 			if (index(f, "=")) { v = substr(f, index(f, "=") + 1); f = substr(f, 1, index(f, "=") - 1) }
 			else if (i < NF && $(i + 1) !~ /^-/) { v = $(i + 1); i++ }
 			if (f == "env") env = v
-			else if (f == "config") { cfg = v; sub(/.*\//, "", cfg) }
+			else if (f == "config") { cfgp = v; cfg = v; sub(/.*\//, "", cfg) }
+			else if (f == "dir") dir = v
 			else if (f == "in" || f == "spikes" || (words == "web" && (f == "events" || f == "edits" || f == "calls" || f == "posts")))
 				ins = ins (ins == "" ? "" : ",") v
-			else if (f == "out" || f == "calls") out = out (out == "" ? "" : ",") v
+			else if (f == "out" || f == "calls") { out = out (out == "" ? "" : ",") v; if (f == "calls") SIDE[v] = 1 }
 		}
-		n++; P[n] = sprintf("%-8s %-6s %-16s %-24s %-26s %s", env, pid, words, cfg, (out == "" ? "-" : out), (ins == "" ? "-" : ins))
+		n++; PN[n] = (pid in NAME ? NAME[pid] : words)
+		if (words == "work archive") {
+			if (dir == "") dir = ADIR[cfgp]
+			t = ins; gsub(/\./, "_", t); FILE[n] = (dir == "" ? "?" : dir) "/" t "/"
+		}
+		P[n] = sprintf("%-14s %-8s %-6s %-16s %-24s", PN[n], env, pid, words, cfg)
+		PIN[n] = (ins == "" ? "-" : ins); POUT[n] = (out != "" ? out : n in FILE ? FILE[n] : "-")
+		k = split(PIN[n], a, ","); for (j = 1; j <= k; j++) if (length(a[j]) > INW) INW = length(a[j])
 		PE[n] = env; PW[n] = words; PI[n] = ins; PO[n] = out; ENV[env] = 1
-		label = words " (" env ")"
+		label = PN[n] (env == "prod" ? "" : " (" env ")")
 		src[n] = ins; dst[n] = out
 		k = split(out, a, ",")
 		for (j = 1; j <= k; j++) { W[a[j]] = W[a[j]] (W[a[j]] == "" ? "" : ", ") label; T[a[j]] = 1 }
@@ -397,8 +464,14 @@ show_pipeline() {
 		for (j = 1; j <= k; j++) { R[a[j]] = R[a[j]] (R[a[j]] == "" ? "" : ", ") label; T[a[j]] = 1 }
 	}
 	END {
-		printf "%-8s %-6s %-16s %-24s %-26s %s\n", "ENV", "PID", "COMMAND", "CONFIG", "OUT", "IN"
-		for (i = 1; i <= n; i++) print P[i]
+		printf "%-14s %-8s %-6s %-16s %-24s %-" INW "s %s\n", "NAME", "ENV", "PID", "COMMAND", "CONFIG", "IN", "OUT"
+		# one topic per line: a process with several inputs or outputs takes
+		# several lines, the first with its name
+		for (i = 1; i <= n; i++) {
+			ki = split(PIN[i], ia, ","); ko = split(POUT[i], oa, ",")
+			for (j = 1; j <= (ki > ko ? ki : ko); j++)
+				printf "%s %-" INW "s %s\n", (j == 1 ? P[i] : sprintf("%" length(P[i]) "s", "")), (j <= ki ? ia[j] : ""), (j <= ko ? oa[j] : "")
+		}
 		# depth: a topic written by a process with no input is 0; else one
 		# more than the deepest input of its writer.
 		for (t in T) D[t] = 0
@@ -419,8 +492,7 @@ show_pipeline() {
 			for (j = 1; j < m; j++) { t = ts[j]
 				printf "%-22s %-40s %s\n", t, (t in W ? W[t] : "-"), (t in R ? R[t] : "-") }
 		}
-		if ("prod" in ENV) diagram("prod")
-		for (e in ENV) if (e != "prod") diagram(e)
+		picture()
 	}'
 }
 
