@@ -158,24 +158,25 @@ func (e Edit) Bytes() int { return e.SizeNew - e.SizeOld }
 // Topic bsky.clusters.
 type Cluster struct {
 	V           int          `json:"v"`
-	At          time.Time    `json:"at"`          // event time of the newest post in the window
-	ID          string       `json:"id"`          //
-	Title       string       `json:"title"`       // from classify; empty until titled
-	Description string       `json:"description"` // from classify: one or two sentences; empty until titled
-	TitleModel  string       `json:"title_model"` // the model that wrote title and description: "ollama:qwen3:8b"; empty until titled
-	Category    string       `json:"category"`    // politics, tech, …
-	Kind        string       `json:"kind"`        // news, live_event, meme, spam, …: only news and live_event are stories
-	Keywords    []string     `json:"keywords"`    // for the match pre-filter
-	Entities    []string     `json:"entities"`    // for the match score
-	Centroid    Floats       `json:"centroid"`    // mean of the member vectors, normalized; base64 like Vector
-	Posts       int          `json:"posts"`       // in the window
-	Authors     int          `json:"authors"`     // distinct, in the window: one bot is one voice
-	Burst       float64      `json:"burst"`       // burst score: how far above this cluster's baseline
-	Rising      bool         `json:"rising"`      // Burst crossed the threshold
-	Samples     []string     `json:"samples"`     // post URIs, the best examples
-	Texts       []string     `json:"texts"`       // the samples' text, in the same order: what the cluster is about
-	Cards       []*Card      `json:"cards"`       // the samples' link cards, in the same order; null for a sample without one
-	Links       []SharedLink `json:"links"`       // the link cards shared by the most distinct authors in the window, at most 3
+	At          time.Time    `json:"at"`              // event time of the newest post in the window
+	ID          string       `json:"id"`              //
+	Title       string       `json:"title"`           // from classify; empty until titled
+	Description string       `json:"description"`     // from classify: one or two sentences; empty until titled
+	TitleModel  string       `json:"title_model"`     // the model that wrote title and description: "ollama:qwen3:8b"; empty until titled
+	Category    string       `json:"category"`        // politics, tech, …
+	Kind        string       `json:"kind"`            // news, live_event, meme, spam, …: only news and live_event are stories
+	Focus       string       `json:"focus,omitempty"` // the focus area whose cluster found it ("tech"); empty for the general cluster
+	Keywords    []string     `json:"keywords"`        // for the match pre-filter
+	Entities    []string     `json:"entities"`        // for the match score
+	Centroid    Floats       `json:"centroid"`        // mean of the member vectors, normalized; base64 like Vector
+	Posts       int          `json:"posts"`           // in the window
+	Authors     int          `json:"authors"`         // distinct, in the window: one bot is one voice
+	Burst       float64      `json:"burst"`           // burst score: how far above this cluster's baseline
+	Rising      bool         `json:"rising"`          // Burst crossed the threshold
+	Samples     []string     `json:"samples"`         // post URIs, the best examples
+	Texts       []string     `json:"texts"`           // the samples' text, in the same order: what the cluster is about
+	Cards       []*Card      `json:"cards"`           // the samples' link cards, in the same order; null for a sample without one
+	Links       []SharedLink `json:"links"`           // the link cards shared by the most distinct authors in the window, at most 3
 }
 
 // SharedLink is a link card shared in a cluster, with how many distinct

@@ -26,6 +26,7 @@ func Snapshot(u Update) bus.Cluster {
 		TitleModel:  c.Label.Model,
 		Category:    c.Label.Category,
 		Kind:        c.Label.Kind,
+		Focus:       c.Focus,
 		Keywords:    slices.Clone(c.Label.Keywords),
 		Entities:    slices.Clone(c.Label.Entities),
 		Centroid:    slices.Clone(c.centroid), // the cluster keeps moving it

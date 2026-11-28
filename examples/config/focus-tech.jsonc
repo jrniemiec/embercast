@@ -1,0 +1,51 @@
+// Focus file for `work cluster -focus`: one topic area, clustered beside the
+// general cluster with easier limits. The process keeps its chain's -config;
+// this file only adds the area. Every key is listed; an unknown key is an
+// error. Template; the live copy is local/config/focus-tech.jsonc.
+//
+//   cp examples/config/focus-tech.jsonc local/config/focus-tech.jsonc
+//
+{
+  "name": "tech", // marks clusters and events ("focus": "tech"), prefixes cluster IDs (tech-c…),
+                  // names the log and lock (work-cluster-tech.*) and the /table filter;
+                  // lower-case letters and digits
+
+  // A post is kept if its text has one of these words or phrases (whole
+  // words, any case; punctuation and # are ignored: "node.js" matches
+  // "Node.js" and "node js")…
+  "keywords": [
+    // AI
+    "ai model", "ai models", "ai agent", "ai agents", "generative ai", "ai lab", "agentic", "anthropic", "claude", "openai", "chatgpt", "llm", "deepseek", "mistral",
+    "hugging face", "nvidia",
+    // languages and tools
+    "javascript", "typescript", "golang", "docker", "kubernetes", "postgres", "npm", "webassembly",
+    "linux", "github",
+    // cloud and incidents
+    "aws", "cloudflare", "azure", "status page",
+    // security
+    "cve", "zero day", "ransomware", "data breach", "vulnerability", "exploit", "malware", "phishing",
+    // software and work
+    "open source", "developer", "programming", "software", "api", "sdk",
+    // startups (on Thu 26 Nov these added ~400 posts a day; founder, vc, raises,
+    // launches, unicorn, acquisition, series a were mostly other things)
+    "startup", "startups", "venture capital", "product hunt", "funding round", "seed round",
+    "y combinator",
+  ],
+
+  // …or one of its links or its link card points to one of these hosts
+  // (subdomains too; "www." is ignored). One of the two lists may be empty.
+  "domains": [
+    "github.com", "gitlab.com", "ycombinator.com", "arstechnica.com",
+    "theregister.com", "theverge.com", "techcrunch.com", "lwn.net",
+    "producthunt.com", "sifted.eu", "betakit.com", "theinformation.com",
+  ],
+
+  // Limits that replace the chain config's values for this process only.
+  // Measured on Thu 26 Nov: the general burst values (floor 1, min_count 10)
+  // let 2 tech clusters rise all day; floor 0.2 and min_count 5, 23; with
+  // min_count 3, 37 (about 5 more real stories, the rest promo, bots and repeats).
+  "min_authors": 3,   // cluster.min_authors: a bursting cluster rises with this many distinct authors (general: 5)
+  "window": "6h0m0s", // cluster.window: posts and distinct authors are counted over this much post time (general: 1h)
+  "floor": 0.2,       // burst.floor: posts per 5-minute bucket a new cluster is expected to get (general: 1)
+  "min_count": 3,     // burst.min_count: posts in the recent buckets (15 minutes) for a burst (general: 10)
+}

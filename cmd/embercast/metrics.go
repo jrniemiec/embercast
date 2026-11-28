@@ -34,6 +34,7 @@ var (
 	clusterEvicted   = counter("embercast_cluster_evicted_total", "Clusters dropped after their posts aged out.")
 	clusterPublished = counter("embercast_cluster_published_total", "Messages written to the clusters topic.")
 	clusterBad       = counter("embercast_cluster_bad_total", "Vectors skipped: undecodable or of the wrong length.")
+	clusterOffFocus  = counter("embercast_cluster_off_focus_total", "Posts a focus area's cluster skipped: no keyword or domain of the area.")
 	clusterTitled    = counter("embercast_cluster_titled_total", "Clusters that got a title.")
 	clusterClusters  = gauge("embercast_cluster_clusters", "Clusters held.")
 	clusterRising    = gauge("embercast_cluster_rising", "Clusters rising.")
@@ -46,7 +47,7 @@ var (
 )
 
 func registerClusterMetrics() {
-	metrics.Register(clusterPosts, clusterCreated, clusterEvicted, clusterPublished, clusterBad, clusterTitled,
+	metrics.Register(clusterPosts, clusterCreated, clusterEvicted, clusterPublished, clusterBad, clusterOffFocus, clusterTitled,
 		clusterClusters, clusterRising, clusterLag, clusterAdd)
 }
 

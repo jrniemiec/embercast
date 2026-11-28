@@ -127,7 +127,7 @@ func (f frontLayout) ids() []string {
 func (l *Live) frontLayout() frontLayout {
 	var items, wiki []frontItem
 	for _, e := range l.events {
-		if !(filter{ViewOpen, KindStories}).match(e, l.day) {
+		if !(filter{View: ViewOpen, Kind: KindStories}).match(e, l.day) {
 			continue
 		}
 		it := frontItem{e, tallyOf(e)}
@@ -398,7 +398,7 @@ type frontSectionView struct {
 
 // front builds the front page; st is the strip now.
 func (l *Live) front(st stripView, now time.Time) frontView {
-	w := weather(l.panels(filter{ViewOpen, KindStories}, now), st)
+	w := weather(l.panels(filter{View: ViewOpen, Kind: KindStories}, now), st)
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	lay := l.frontLayout()

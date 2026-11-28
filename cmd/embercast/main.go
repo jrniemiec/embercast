@@ -504,7 +504,35 @@ func componentName(args []string) string {
 		}
 		words = append(words, a)
 	}
+	// A focus area's cluster runs beside the general one: its own log, lock
+	// and metrics, "work cluster tech". A bad file is reported by work
+	// cluster itself, before begin.
+	if len(words) == 2 && words[0] == "work" && words[1] == "cluster" {
+		if path := flagValue(args[2:], "focus"); path != "" {
+			if f, err := config.LoadFocus(path); err == nil {
+				words = append(words, f.Name)
+			}
+		}
+	}
 	return strings.Join(words, " ")
+}
+
+// flagValue returns the value of -name (or --name) in args, given as
+// "-name v" or "-name=v"; "" if absent.
+func flagValue(args []string, name string) string {
+	for i, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		a = strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+		if a == name && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(a, name+"="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 // singleton reports whether only one copy of this process may run, per SPEC

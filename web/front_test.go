@@ -90,7 +90,9 @@ func TestWeather(t *testing.T) {
 func TestFrontPages(t *testing.T) {
 	l := NewLive(6*time.Hour, nil, now)
 	l.ApplyEvent(story("e1", "news", "sports", 60, true))
-	l.ApplyEvent(story("e2", "news", "sports", 50, true))
+	e2 := story("e2", "news", "sports", 50, true)
+	e2.Focus = "tech"
+	l.ApplyEvent(e2)
 	s, err := NewServer(Config{Grafana: "http://g/d/x"}, l, elog.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +116,8 @@ func TestFrontPages(t *testing.T) {
 		want []string
 	}{
 		{"/", 200, []string{`data-ids="e1 e2"`, `<a href="/table">Table</a>`}},
-		{"/table", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`, `href="/table?view=closed"`}},
+		{"/table", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`, `href="/table?view=closed"`, `href="/table?focus=tech"`}},
+		{"/table?focus=tech", 200, []string{`data-id="e2"`, `href="/table?focus=tech&amp;view=closed"`, `class="f on" href="/table"`}},
 		{"/event/e1", 200, []string{`href="/front/e1"`}},
 		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/table">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},

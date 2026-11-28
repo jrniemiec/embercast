@@ -240,6 +240,7 @@ type pageView struct {
 	Panels   panelsView
 	Views    []chip
 	Kinds    []chip
+	Focuses  []chip // focus areas ("tech"): the events their clusters found
 	Rows     []rowView
 	NewCount int
 	Since    string
@@ -269,17 +270,26 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		Since: clock(lastVisit, now), Closed: f.View == ViewClosed}
 	for _, v := range []struct{ View, Label, Tip string }{
 		{ViewOpen, "open", "Events in progress"}, {ViewClosed, "closed today", "Confirmed events that ended today"}} {
-		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{v.View, f.Kind}.query(), v.Tip, v.View == f.View})
+		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{View: v.View, Kind: f.Kind, Focus: f.Focus}.query(), v.Tip, v.View == f.View})
 	}
 	for _, k := range kindChips {
-		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{f.View, k.Kind}.query(), k.Tip, k.Kind == f.Kind})
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: f.View, Kind: k.Kind, Focus: f.Focus}.query(), k.Tip, k.Kind == f.Kind})
+	}
+	// One chip per focus area seen in events; the one on turns it off.
+	for _, name := range s.live.focuses(f.Focus) {
+		to := filter{View: f.View, Kind: f.Kind, Focus: name}
+		if name == f.Focus {
+			to.Focus = ""
+		}
+		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(),
+			"Only events its own " + name + " cluster found, with easier limits; again for all", name == f.Focus})
 	}
 	for _, row := range pv.Rows {
 		if row.New {
 			pv.NewCount++
 		}
 	}
-	q := filter{f.View, f.Kind}.query()
+	q := f.query()
 	sep := "?"
 	if q != "" {
 		sep = "&"

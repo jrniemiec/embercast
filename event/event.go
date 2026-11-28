@@ -38,20 +38,21 @@ func FamilyOf(source string) string {
 
 // Sighting is one source's observation of a story, as it stands.
 type Sighting struct {
-	Source    string    `json:"source"`     // bsky | wiki | gdelt
-	Family    string    `json:"family"`     // social | encyclopedia | news
-	Ref       string    `json:"ref"`        // the source's ID: a cluster ID, a page title
-	Title     string    `json:"title"`      // the cluster's LLM title, the page title
-	Kind      string    `json:"kind"`       // the cluster's kind (news, meme, ...); empty for a page
-	Category  string    `json:"category"`   //
-	Entities  []string  `json:"entities"`   //
-	FirstSeen time.Time `json:"first_seen"` // event time it started rising or spiking
-	LastSeen  time.Time `json:"last_seen"`  // event time of its newest message
-	Size      int       `json:"size"`       // posts or edits in its window
-	Voices    int       `json:"voices"`     // distinct authors or editors in its window
-	Burst     float64   `json:"burst"`      // burst score
-	Active    bool      `json:"active"`     // still rising or spiking, and seen within FadeAfter
-	Vector    []float32 `json:"-"`          // unit length: a cluster's centroid, a page's text embedding; match only, not published
+	Source    string    `json:"source"`          // bsky | wiki | gdelt
+	Family    string    `json:"family"`          // social | encyclopedia | news
+	Ref       string    `json:"ref"`             // the source's ID: a cluster ID, a page title
+	Title     string    `json:"title"`           // the cluster's LLM title, the page title
+	Kind      string    `json:"kind"`            // the cluster's kind (news, meme, ...); empty for a page
+	Category  string    `json:"category"`        //
+	Focus     string    `json:"focus,omitempty"` // the focus area whose cluster it is ("tech"); empty for the general cluster and pages
+	Entities  []string  `json:"entities"`        //
+	FirstSeen time.Time `json:"first_seen"`      // event time it started rising or spiking
+	LastSeen  time.Time `json:"last_seen"`       // event time of its newest message
+	Size      int       `json:"size"`            // posts or edits in its window
+	Voices    int       `json:"voices"`          // distinct authors or editors in its window
+	Burst     float64   `json:"burst"`           // burst score
+	Active    bool      `json:"active"`          // still rising or spiking, and seen within FadeAfter
+	Vector    []float32 `json:"-"`               // unit length: a cluster's centroid, a page's text embedding; match only, not published
 
 	// What a person reads and clicks on the web page.
 	Description string `json:"description"` // a cluster's: one or two sentences from classify. A page's: its first lines
@@ -100,12 +101,13 @@ type Event struct {
 	V           int        `json:"v"`
 	ID          string     `json:"id"`
 	State       string     `json:"state"`
-	Expired     bool       `json:"expired"`  // closed without ever being confirmed
-	Title       string     `json:"title"`    // the LLM's headline once summarized, else the best sighting's; see derive
-	Summary     string     `json:"summary"`  // what happened: the LLM's summary once summarized, else the best sighting's description
-	Category    string     `json:"category"` //
-	Kind        string     `json:"kind"`     // of the best social sighting; web filters on it
-	Entities    []string   `json:"entities"` // every sighting's, first seen first
+	Expired     bool       `json:"expired"`         // closed without ever being confirmed
+	Title       string     `json:"title"`           // the LLM's headline once summarized, else the best sighting's; see derive
+	Summary     string     `json:"summary"`         // what happened: the LLM's summary once summarized, else the best sighting's description
+	Category    string     `json:"category"`        //
+	Kind        string     `json:"kind"`            // of the best social sighting; web filters on it
+	Focus       string     `json:"focus,omitempty"` // of the earliest sighting that has one; web filters on it
+	Entities    []string   `json:"entities"`        // every sighting's, first seen first
 	FirstSeen   time.Time  `json:"first_seen"`
 	FirstSource string     `json:"first_source"` // the source of the earliest sighting
 	ConfirmedAt time.Time  `json:"confirmed_at"` // when the second family first saw it; zero until confirmed

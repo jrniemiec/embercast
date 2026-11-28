@@ -56,3 +56,12 @@ func TestSightingContent(t *testing.T) {
 		t.Errorf("page: %+v", p)
 	}
 }
+
+func TestSightingFocus(t *testing.T) {
+	if s := FromCluster(bus.Cluster{At: t0, ID: "tech-c1", Focus: "tech"}); s.Focus != "tech" || s.Ref != "tech-c1" {
+		t.Fatalf("sighting %+v", s)
+	}
+	if s := FromCluster(bus.Cluster{At: t0, ID: "c1"}); s.Focus != "" {
+		t.Fatalf("general cluster: focus %q", s.Focus)
+	}
+}

@@ -36,14 +36,15 @@ var kindChips = []struct{ Kind, Label, Tip string }{
 	{KindAll, "unfiltered", "Every kind, spam and bots too"},
 }
 
-// filter is what a page shows: a view and a kind.
+// filter is what a page shows: a view, a kind and a focus area ("" for
+// every event, focus or not).
 type filter struct {
-	View, Kind string
+	View, Kind, Focus string
 }
 
 // filterFrom reads a filter from a request's query, defaulting bad values.
 func filterFrom(q url.Values) filter {
-	f := filter{View: q.Get("view"), Kind: q.Get("kind")}
+	f := filter{View: q.Get("view"), Kind: q.Get("kind"), Focus: q.Get("focus")}
 	if f.View != ViewClosed {
 		f.View = ViewOpen
 	}
@@ -58,6 +59,9 @@ func (f filter) query() string {
 	}
 	if f.Kind != KindStories {
 		v.Set("kind", f.Kind)
+	}
+	if f.Focus != "" {
+		v.Set("focus", f.Focus)
 	}
 	if len(v) == 0 {
 		return ""
@@ -78,7 +82,7 @@ func (f filter) kindOK(e *event.Event) bool {
 
 // match reports whether f shows e.
 func (f filter) match(e *event.Event, day time.Time) bool {
-	if e == nil || !f.kindOK(e) {
+	if e == nil || !f.kindOK(e) || (f.Focus != "" && e.Focus != f.Focus) {
 		return false
 	}
 	if f.View == ViewClosed {
@@ -373,4 +377,22 @@ func (l *Live) todayCost() float64 {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.cost
+}
+
+// focuses returns the focus areas of the events held, sorted, with on (the
+// page's own, if any) among them even when no event has it now.
+func (l *Live) focuses(on string) []string {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var out []string
+	if on != "" {
+		out = append(out, on)
+	}
+	for _, e := range l.events {
+		if e.Focus != "" && !slices.Contains(out, e.Focus) {
+			out = append(out, e.Focus)
+		}
+	}
+	slices.Sort(out)
+	return out
 }

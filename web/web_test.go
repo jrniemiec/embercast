@@ -1,6 +1,8 @@
 package web
 
 import (
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,16 +39,20 @@ func TestFilterMatch(t *testing.T) {
 		e    *event.Event
 		want bool
 	}{
-		{"open news, stories", filter{ViewOpen, KindStories}, ev("a", event.Unconfirmed, "news", now), true},
-		{"open page only, stories", filter{ViewOpen, KindStories}, ev("a", event.Unconfirmed, "", now), true},
-		{"open spam, stories", filter{ViewOpen, KindStories}, ev("a", event.Unconfirmed, "spam", now), false},
-		{"open spam, all", filter{ViewOpen, KindAll}, ev("a", event.Unconfirmed, "spam", now), true},
-		{"open meme, news", filter{ViewOpen, "news"}, ev("a", event.Unconfirmed, "meme", now), false},
-		{"closed confirmed, open view", filter{ViewOpen, KindStories}, closed, false},
-		{"closed confirmed, closed view", filter{ViewClosed, KindStories}, closed, true},
-		{"closed by a restart", filter{ViewClosed, KindStories}, &stale, false},
-		{"expired", filter{ViewClosed, KindAll}, expired, false},
-		{"nil", filter{ViewOpen, KindAll}, nil, false},
+		{"open news, stories", filter{View: ViewOpen, Kind: KindStories}, ev("a", event.Unconfirmed, "news", now), true},
+		{"open page only, stories", filter{View: ViewOpen, Kind: KindStories}, ev("a", event.Unconfirmed, "", now), true},
+		{"open spam, stories", filter{View: ViewOpen, Kind: KindStories}, ev("a", event.Unconfirmed, "spam", now), false},
+		{"open spam, all", filter{View: ViewOpen, Kind: KindAll}, ev("a", event.Unconfirmed, "spam", now), true},
+		{"open meme, news", filter{View: ViewOpen, Kind: "news"}, ev("a", event.Unconfirmed, "meme", now), false},
+		{"closed confirmed, open view", filter{View: ViewOpen, Kind: KindStories}, closed, false},
+		{"closed confirmed, closed view", filter{View: ViewClosed, Kind: KindStories}, closed, true},
+		{"closed by a restart", filter{View: ViewClosed, Kind: KindStories}, &stale, false},
+		{"expired", filter{View: ViewClosed, Kind: KindAll}, expired, false},
+		{"nil", filter{View: ViewOpen, Kind: KindAll}, nil, false},
+		{"tech filter, general event", filter{View: ViewOpen, Kind: KindStories, Focus: "tech"}, ev("a", event.Unconfirmed, "news", now), false},
+		{"tech filter, tech event", filter{View: ViewOpen, Kind: KindStories, Focus: "tech"}, focused(ev("a", event.Unconfirmed, "news", now), "tech"), true},
+		{"tech filter, tech spam", filter{View: ViewOpen, Kind: KindStories, Focus: "tech"}, focused(ev("a", event.Unconfirmed, "spam", now), "tech"), false},
+		{"no filter, tech event", filter{View: ViewOpen, Kind: KindStories}, focused(ev("a", event.Unconfirmed, "news", now), "tech"), true},
 	} {
 		if got := c.f.match(c.e, day); got != c.want {
 			t.Errorf("%s: match = %v, want %v", c.name, got, c.want)
@@ -62,7 +68,7 @@ func TestRowsNewestFirstAndPrune(t *testing.T) {
 	if old := l.ApplyEvent(ev("gone", event.Closed, "news", now.Add(-2*time.Hour))); old == nil {
 		t.Error("closing gone: old = nil, want the open event")
 	}
-	rows := l.rows(filter{ViewOpen, KindStories}, now, now)
+	rows := l.rows(filter{View: ViewOpen, Kind: KindStories}, now, now)
 	var ids []string
 	for _, r := range rows {
 		ids = append(ids, r.ID)
@@ -109,5 +115,30 @@ func TestComma(t *testing.T) {
 		if got := comma(n); got != want {
 			t.Errorf("comma(%d) = %s, want %s", n, got, want)
 		}
+	}
+}
+
+func focused(e *event.Event, name string) *event.Event {
+	e.Focus = name
+	return e
+}
+
+func TestFilterQueryFocus(t *testing.T) {
+	f := filterFrom(url.Values{"focus": {"tech"}, "kind": {"news"}})
+	if f.Focus != "tech" || f.query() != "?focus=tech&kind=news" {
+		t.Fatalf("filter %+v query %q", f, f.query())
+	}
+}
+
+func TestFocusesListed(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now)
+	l.ApplyEvent(ev("a", event.Unconfirmed, "news", now))
+	l.ApplyEvent(focused(ev("b", event.Unconfirmed, "news", now), "tech"))
+	l.ApplyEvent(focused(ev("c", event.Unconfirmed, "news", now), "climate"))
+	if got := l.focuses(""); !slices.Equal(got, []string{"climate", "tech"}) {
+		t.Fatalf("focuses %q", got)
+	}
+	if got := l.focuses("space"); !slices.Equal(got, []string{"climate", "space", "tech"}) {
+		t.Fatalf("with the page's own: %q", got)
 	}
 }

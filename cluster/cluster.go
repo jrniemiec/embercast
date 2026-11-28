@@ -17,7 +17,8 @@ import (
 
 // Cluster is a group of similar posts.
 type Cluster struct {
-	ID      string      // from the first post's URI, so a replay gives the same IDs
+	ID      string      // from the first post's URI, so a replay gives the same IDs; "<focus>-" in front for a focus area
+	Focus   string      // Config.Focus
 	Born    time.Time   // event time of the first post
 	Last    time.Time   // event time of the newest post
 	Total   int         // posts ever joined, outside the window too
@@ -56,8 +57,13 @@ const maxLinks = 3
 
 func newCluster(v bus.Vector, at time.Time, cfg Config) *Cluster {
 	h := sha256.Sum256([]byte(v.URI))
+	id := "c" + hex.EncodeToString(h[:6])
+	if cfg.Focus != "" {
+		id = cfg.Focus + "-" + id // the general cluster may start one from the same post
+	}
 	c := &Cluster{
-		ID:       "c" + hex.EncodeToString(h[:6]),
+		ID:       id,
+		Focus:    cfg.Focus,
 		Born:     at,
 		sum:      make([]float32, len(v.Vector)),
 		centroid: make([]float32, len(v.Vector)),

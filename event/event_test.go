@@ -3,6 +3,7 @@ package event
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -157,5 +158,24 @@ func TestSetSummaryModel(t *testing.T) {
 	var back Event
 	if err := json.Unmarshal(b, &back); err != nil || back.SummaryModel != e.SummaryModel {
 		t.Fatalf("round trip: %q, %v", back.SummaryModel, err)
+	}
+}
+
+// An event takes the focus of its earliest sighting that has one, so a
+// story the tech cluster also found shows under the tech filter.
+func TestFocusFromSightings(t *testing.T) {
+	e := Open(cluster("c1", "news", "General", 10, t0, true), t0)
+	if e.Focus != "" {
+		t.Fatalf("general only: focus %q", e.Focus)
+	}
+	tech := cluster("tech-c2", "news", "Tech", 4, t0.Add(10*time.Minute), true)
+	tech.Focus = "tech"
+	e.Add(tech, t0.Add(10*time.Minute))
+	if e.Focus != "tech" {
+		t.Fatalf("with a tech sighting: focus %q", e.Focus)
+	}
+	b, _ := json.Marshal(Open(cluster("c3", "news", "x", 5, t0, true), t0))
+	if strings.Contains(string(b), `"focus"`) {
+		t.Fatalf("empty focus is published: %s", b)
 	}
 }

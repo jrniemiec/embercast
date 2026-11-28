@@ -37,6 +37,7 @@ type Config struct {
 	SingletonTTL time.Duration // a cluster nobody joined is evicted after this long
 	Samples      int           // example posts kept per cluster
 	MinAuthors   int           // a bursting cluster rises only with this many distinct authors in the window
+	Focus        string        // the focus area's name ("tech"): put before cluster IDs and on every cluster; empty for the general cluster
 }
 
 // DefaultConfig returns the defaults above.

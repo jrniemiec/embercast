@@ -151,6 +151,13 @@ func (e *Event) derive() {
 	if b := bestSocial(e.Sightings); b != nil {
 		e.Kind = b.Kind
 	}
+	e.Focus = ""
+	for _, s := range ss {
+		if s.Focus != "" {
+			e.Focus = s.Focus
+			break
+		}
+	}
 	e.Entities = nil
 	for _, s := range ss {
 		for _, x := range s.Entities {

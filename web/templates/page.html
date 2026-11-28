@@ -20,7 +20,9 @@
     {{range .Views}}<a class="v{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
     {{end}}<span class="gap"></span>
     {{range .Kinds}}<a class="f{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
-    {{end}}<span class="since" data-qtip="First seen since your last visit"><b>{{.NewCount}}</b> new since {{.Since}}</span>
+    {{end}}{{with .Focuses}}<span class="gap"></span>
+    {{range .}}<a class="f{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
+    {{end}}{{end}}<span class="since" data-qtip="First seen since your last visit"><b>{{.NewCount}}</b> new since {{.Since}}</span>
     <button class="f tips" type="button">tips on</button>
   </div>
 

@@ -67,6 +67,16 @@ the label, and "cluster titled" is logged with the reason for the kind.
 With -sink=kafka every call, input and raw reply included, also goes to
 -calls (e.g. %s), for work archive to keep (replays against other models).
 
+-focus names a focus file (e.g. local/config/focus-tech.jsonc): one topic
+area, clustered beside the general cluster. Only posts whose text has one of
+its keywords, or whose links or link card point to one of its domains, are
+clustered; its min_authors and window replace cluster.min_authors and
+cluster.window, and its floor and min_count burst.floor and burst.min_count. Cluster IDs get the area's name in front (tech-c…), every
+message carries it in focus, and the log, lock and metrics are named after
+it (work-cluster-tech.jsonl; metrics.ports key "work cluster tech", or
+-metrics-addr). Run it with its own -group, on the same -in and -out as the
+general cluster.
+
 flags (defaults from the config):
 `
 
@@ -75,6 +85,7 @@ examples:
   embercast work cluster -env prod -config local/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -calls llm.calls -group embercast.cluster -replay 2h
   embercast work cluster -env test -config local/config/embercast-openai.jsonc -in bsky.vectors -group embercast.cluster.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{id, posts, authors, burst, rising}'
   embercast work cluster -env shadow -config local/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
+  embercast work cluster -env prod -config local/config/embercast-nomic.jsonc -focus local/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
   jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
@@ -92,6 +103,7 @@ func workCluster(args []string, cfg config.Config) error {
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of -in to read again at start (cluster.replay)")
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	callsTopic := fs.String("calls", "", "topic every LLM call goes to (-sink=kafka with -title), e.g. "+bus.TopicLLMCalls)
+	focusPath := fs.String("focus", "", "focus file: cluster only one topic area, with its limits (e.g. local/config/focus-tech.jsonc)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage,
 			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), cc.Samples,
@@ -108,6 +120,19 @@ func workCluster(args []string, cfg config.Config) error {
 	}
 	if err := required("work cluster", fs, need...); err != nil {
 		return err
+	}
+	var filter *cluster.Filter // nil: the general cluster, every post
+	focus := ""
+	if *focusPath != "" {
+		f, err := config.LoadFocus(*focusPath)
+		if err != nil {
+			return fmt.Errorf("work cluster: %w", err)
+		}
+		cc, bc = f.Apply(cc, bc)
+		filter, focus = f.Filter(), f.Name
+		if err := errors.Join(cc.Validate(), bc.Validate()); err != nil {
+			return fmt.Errorf("work cluster: focus %s: %w", *focusPath, err)
+		}
 	}
 	if err := begin(); err != nil {
 		return err
@@ -166,11 +191,12 @@ func workCluster(args []string, cfg config.Config) error {
 
 	log := elog.Default().With(elog.Topic, *in, elog.Group, *group)
 	log.Info(elog.MsgReplayStarted, "since", since.UTC().Format(time.RFC3339), "replay", replay.String(),
-		"threshold", cc.Threshold)
+		"threshold", cc.Threshold, "focus", focus, "min_authors", cc.MinAuthors, "window", cc.Window.String(),
+		"floor", bc.Floor, "min_count", bc.MinCount)
 
 	registerClusterMetrics()
 	r := &clusterRun{
-		tr: cluster.NewTracker(cc, bc), sink: sink, calls: calls, callsTopic: *callsTopic, log: log,
+		tr: cluster.NewTracker(cc, bc), filter: filter, sink: sink, calls: calls, callsTopic: *callsTopic, log: log,
 		bucket: bc.Bucket, rising: map[string]time.Time{},
 		last: map[string]bus.Cluster{}, pending: map[string]bool{}, tries: map[string]int{},
 	}
@@ -244,6 +270,7 @@ func workCluster(args []string, cfg config.Config) error {
 // clusterRun is work cluster's state between polls.
 type clusterRun struct {
 	tr         *cluster.Tracker
+	filter     *cluster.Filter // nil: every post; else only the focus area's
 	sink       source.Sink
 	calls      source.Sink // the -calls topic; nil: not recorded
 	callsTopic string
@@ -266,6 +293,7 @@ type clusterRun struct {
 
 type clusterStats struct {
 	posts, created, evicted, published, bad int
+	offFocus                                int // skipped by the focus filter
 	titled, titleFailed, titleRefused       int
 	tokensIn, tokensOut                     int
 	add                                     time.Duration
@@ -277,6 +305,11 @@ func (r *clusterRun) add(v bus.Vector, at time.Time) error {
 	t := min(v.At.UnixNano(), at.UnixNano())
 	if err := r.advance(time.Unix(0, t)); err != nil {
 		return err
+	}
+	if r.filter != nil && !r.filter.Keeps(v) {
+		r.st.offFocus++ // still moves the clock above, so buckets close on time
+		clusterOffFocus.Inc()
+		return nil
 	}
 	began := time.Now()
 	_, isNew, err := r.tr.Add(v, at)
@@ -509,7 +542,7 @@ func (r *clusterRun) logStats() {
 	}
 	r.log.Info(elog.MsgStats, elog.Posts, r.st.posts, "created", r.st.created, "evicted", r.st.evicted,
 		"clusters", r.tr.Set().Len(), "rising", len(r.rising), "published", r.st.published,
-		"bad", r.st.bad, "titled", r.st.titled, "title_failed", r.st.titleFailed, "title_refused", r.st.titleRefused,
+		"bad", r.st.bad, "off_focus", r.st.offFocus, "titled", r.st.titled, "title_failed", r.st.titleFailed, "title_refused", r.st.titleRefused,
 		"tokens_in", r.st.tokensIn, "tokens_out", r.st.tokensOut, "spent_usd", r.spent(), "add_ms", round2(float64(avg.Microseconds())/1000), "lag", lag, "live", r.live,
 		elog.Took, time.Since(r.since).Round(time.Second).String())
 	r.st, r.since = clusterStats{}, time.Now()

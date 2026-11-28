@@ -56,6 +56,33 @@ func TestComponentNameIgnoresFlags(t *testing.T) {
 	}
 }
 
+func TestComponentNameFocus(t *testing.T) {
+	ex := "../../examples/config/focus-tech.jsonc"
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"work", "cluster", "-in", "x", "-focus", ex}, "work cluster tech"},
+		{[]string{"work", "cluster", "--focus=" + ex}, "work cluster tech"},
+		{[]string{"work", "cluster", "-in", "x"}, "work cluster"},
+		{[]string{"work", "cluster", "-focus", "/no/such/file"}, "work cluster"}, // work cluster reports it
+		{[]string{"work", "match", "-focus", ex}, "work match"},
+	} {
+		if got := componentName(tt.args); got != tt.want {
+			t.Errorf("componentName(%q) = %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+func TestFlagValue(t *testing.T) {
+	args := []string{"-in", "focus", "-group=g", "--out", "o"}
+	for name, want := range map[string]string{"in": "focus", "group": "g", "out": "o", "focus": "", "o": ""} {
+		if got := flagValue(args, name); got != want {
+			t.Errorf("flagValue(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestGlobalArgsAnywhere(t *testing.T) {
 	fs := flag.NewFlagSet("embercast", flag.ContinueOnError)
 	fs.Bool("v", false, "")
