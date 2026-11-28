@@ -30,6 +30,7 @@ scrape_configs:
           - localhost:8080 # web, on web.addr
           - localhost:9111 # work embed, embercast-nomic.jsonc
           - localhost:9112 # work cluster, embercast-nomic.jsonc
+          - localhost:9113 # work cluster -focus tech (cluster-tech, -metrics-addr)
 
   # The machine: CPU, memory, load, disk, network (brew node_exporter, set
   # up by make node-exporter-config).

@@ -36,17 +36,18 @@ NOMIC=local/config/embercast-nomic.jsonc
 PROCS="
 reader        | read bsky                 -env prod   -config $OPENAI -out bsky.posts
 wiki          | read wiki                 -env prod   -config $OPENAI -out wiki.edits
-embed         | work embed                -env prod   -config $OPENAI -in bsky.posts         -out bsky.vectors        -group embercast.embed
-cluster       | work cluster              -env prod   -config $OPENAI -in bsky.vectors       -out bsky.clusters       -calls llm.calls -group embercast.cluster       -replay 2h
+embed         | work embed                -env fallback -config $OPENAI -in bsky.posts         -out bsky.vectors        -group embercast.embed
+cluster       | work cluster              -env fallback -config $OPENAI -in bsky.vectors       -out bsky.clusters       -calls llm.calls -group embercast.cluster       -replay 2h
 wikiwatch     | work wikiwatch            -env prod   -config $OPENAI -in wiki.edits         -out wiki.spikes         -group embercast.wikiwatch
-match         | work match                -env prod   -config $OPENAI -in bsky.clusters -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
+match         | work match                -env prod   -config $NOMIC -in bsky.clusters.nomic -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
 archive       | work archive bsky.posts   -env prod   -config $OPENAI -group embercast.archive
 archive-calls | work archive llm.calls    -env prod   -config $OPENAI -group embercast.archive.calls
 archive-wiki  | work archive wiki.edits   -env prod   -config $OPENAI -group embercast.archive.edits
 watch         | watch                     -env prod   -config $OPENAI -logs local/logs,local/logs/nomic
-web           | web                       -env prod   -config $OPENAI -in bsky.clusters -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
-embed         | work embed                -env shadow -config $NOMIC  -in bsky.posts         -out bsky.vectors.nomic  -group embercast.embed.nomic   -since 2h
-cluster       | work cluster              -env shadow -config $NOMIC  -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
+web           | web                       -env prod   -config $NOMIC -in bsky.clusters.nomic -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
+embed         | work embed                -env prod   -config $NOMIC  -in bsky.posts         -out bsky.vectors.nomic  -group embercast.embed.nomic   -since 2h
+cluster       | work cluster              -env prod   -config $NOMIC  -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
+cluster-tech  | work cluster              -env prod   -config $NOMIC  -focus local/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
 "
 LOGS=${LOGS:-local/logs}
 PROMETHEUS=${PROMETHEUS:-localhost:9090}
@@ -196,10 +197,12 @@ restart() {
 # started: the process's start time, in Unix seconds.
 started() { LC_ALL=C date -j -f '%a %b %e %T %Y' "$(ps -o lstart= -p "$1" | trim)" +%s 2>/dev/null; }
 
-# port_of: the process's /metrics port, from its -config (web serves
-# /metrics on its page's port).
+# port_of: the process's /metrics port: its -metrics-addr if given, else
+# from its -config (web serves /metrics on its page's port).
 port_of() {
-	local conf
+	local conf addr
+	addr=$(flag_of "$1" metrics-addr)
+	if [ -n "$addr" ]; then echo "${addr##*:}"; return; fi
 	conf=$(flag_of "$1" config)
 	if [ "$(component "$1")" = web ]; then
 		bin/embercast -config "$conf" config 2>/dev/null | jq -r '.web.addr' | sed 's/.*://'
