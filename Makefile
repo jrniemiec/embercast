@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down launchd-install launchd-run launchd-uninstall services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
 
 build:
 	@mkdir -p bin
@@ -126,7 +126,7 @@ down-mlx:
 #   make start P=all E=prod          every prod process
 #   make start P=embed E=shadow      the shadow embed; P=cluster E=shadow
 #                                    once the embed has caught up
-#   make status                      every process, with its env
+#   make status                      every process, with its env; E=prod only that env
 #   make show-pipeline               the running pipeline, from ps alone
 # restart copies bin/embercast over the process's binary: make build first.
 P ?=
@@ -187,13 +187,32 @@ sql:
 archive-schema:
 	@duckdb -c "DESCRIBE SELECT * FROM '$(ARCHIVE)/$(TABLE)/*/*.parquet'"
 
-up: up-services
-	@echo "waiting for Kafka..."
-	@for i in $$(seq 1 30); do \
-		nc -z localhost 9092 2>/dev/null && break; \
-		sleep 1; \
-	done
-	make topics
+# Everything up: brew services, topics, every embercast process not running
+# (all envs). Safe to repeat; launchd runs the same script at login.
+up:
+	@deploy/up.sh
+
+# make up at every login, through launchd (deploy/launchd/dev.embercast.up.plist).
+# Install only copies the plist: launchd loads ~/Library/LaunchAgents at the
+# next login, so installing starts nothing now. launchd-run runs it once now,
+# as at login (output in local/logs/up.log). Uninstall unloads and removes it.
+LAUNCHD_LABEL = dev.embercast.up
+LAUNCHD_PLIST = $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
+launchd-install:
+	@mkdir -p local/logs
+	sed 's|@REPO@|$(CURDIR)|g' deploy/launchd/$(LAUNCHD_LABEL).plist > $(LAUNCHD_PLIST)
+	plutil -lint $(LAUNCHD_PLIST)
+
+launchd-run: # loading runs it (RunAtLoad); once loaded, kickstart runs it again
+	@if launchctl print gui/$$(id -u)/$(LAUNCHD_LABEL) >/dev/null 2>&1; then \
+		launchctl kickstart gui/$$(id -u)/$(LAUNCHD_LABEL); \
+	else \
+		launchctl bootstrap gui/$$(id -u) $(LAUNCHD_PLIST); \
+	fi
+
+launchd-uninstall:
+	-launchctl bootout gui/$$(id -u)/$(LAUNCHD_LABEL)
+	rm -f $(LAUNCHD_PLIST)
 
 down: down-services
 

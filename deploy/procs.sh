@@ -215,9 +215,15 @@ port_of() {
 # runs old code, and /metrics. Old: its binary was replaced after it started
 # (another process's restart), or bin/embercast is newer (not installed yet).
 status() {
-	local n pid up b age port code
+	local n pid up b age port code env=${1:-} envs
+	envs=$(ids | sed 's/.*\.//' | sort -u | tr '\n' ' ')
+	if [ -n "$env" ] && ! ids | grep -q "\.$env\$"; then
+		echo "unknown env $env; one of: $envs" >&2
+		return 2
+	fi
 	printf '%-14s %-8s %-8s %-6s %-12s %-8s %s\n' NAME ENV STATE PID UPTIME BINARY METRICS
 	for n in $(ids); do
+		[ -z "$env" ] || [ "$(env_of "$n")" = "$env" ] || continue
 		pid=$(pid_of "$n")
 		if [ -z "$pid" ]; then
 			printf '%-14s %-8s %-8s\n' "$(name_of "$n")" "$(env_of "$n")" stopped
@@ -501,7 +507,8 @@ case $action in
 start | stop | restart) ;;
 kill) action=killp ;;
 status)
-	status
+	# make passes "$(P) $(E)": with no P, the env is the first argument
+	status "${3:-${2:-}}"
 	exit
 	;;
 show-pipeline)
