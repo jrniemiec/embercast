@@ -44,6 +44,19 @@ wait_for() { # name, command
 wait_for kafka 'nc -z localhost 9092'
 wait_for ollama 'curl -sf localhost:11434/api/tags'
 
+# 2b. Keep the prod LLM loaded: Ollama unloads a model after 5 idle min, and
+#     the next call waits for the reload. A request with no prompt only loads
+#     it; keep_alive -1 keeps it until Ollama stops.
+conf=local/config/embercast-nomic.jsonc
+llm=$(bin/embercast -config "$conf" config 2>/dev/null | jq -r 'select(.classify.provider == "ollama") | .classify.model')
+if [ -n "$llm" ]; then
+	if curl -sf -m 120 localhost:11434/api/generate -d "{\"model\":\"$llm\",\"keep_alive\":-1}" >/dev/null; then
+		log "ollama keeps $llm loaded"
+	else
+		log "ollama: could not load $llm"
+	fi
+fi
+
 # 3. Topics: creates the missing ones, leaves the rest. No build: a reboot
 #    runs the binaries already in bin/.
 bin/embercast topics create
