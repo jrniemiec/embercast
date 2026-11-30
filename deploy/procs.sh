@@ -130,9 +130,12 @@ select_procs() {
 # place. Copying over a binary in place keeps its file, and macOS kills the
 # next process started from it (Killed: 9) while it still has the old
 # code signature cached, as it does when another process runs the file.
+# An identical binary is left alone, so a rebuild with no change does not
+# mark the other processes on that binary old.
 install() {
 	local b
 	b=$(bin_of "$1")
+	cmp -s bin/embercast "$b" && return 0
 	cp bin/embercast "$b.tmp" && mv -f "$b.tmp" "$b"
 }
 
@@ -212,16 +215,16 @@ port_of() {
 }
 
 # status prints one line per process: env, state, pid, uptime, whether it
-# runs old code, and /metrics. Old: its binary was replaced after it started
-# (another process's restart), or bin/embercast is newer (not installed yet).
+# runs old code, the build it reports on /metrics, and /metrics. Old: its binary was replaced after it started
+# (another process's restart), or bin/embercast differs (not installed yet).
 status() {
-	local n pid up b age port code env=${1:-} envs
+	local n pid up b age port code body build env=${1:-} envs
 	envs=$(ids | sed 's/.*\.//' | sort -u | tr '\n' ' ')
 	if [ -n "$env" ] && ! ids | grep -q "\.$env\$"; then
 		echo "unknown env $env; one of: $envs" >&2
 		return 2
 	fi
-	printf '%-14s %-8s %-8s %-6s %-12s %-8s %s\n' NAME ENV STATE PID UPTIME BINARY METRICS
+	printf '%-14s %-8s %-8s %-6s %-12s %-8s %-16s %s\n' NAME ENV STATE PID UPTIME BINARY BUILD METRICS
 	for n in $(ids); do
 		[ -z "$env" ] || [ "$(env_of "$n")" = "$env" ] || continue
 		pid=$(pid_of "$n")
@@ -232,13 +235,13 @@ status() {
 		up=$(ps -o etime= -p "$pid" | trim)
 		b=$(bin_of "$n")
 		age=current
-		if [ "$(stat -f %m "$b")" -gt "$(started "$pid")" ] || [ "$b" -ot bin/embercast ]; then
+		if [ "$(stat -f %m "$b")" -gt "$(started "$pid")" ] || ! cmp -s "$b" bin/embercast; then
 			age=old
 		fi
 		port=$(port_of "$n")
-		code=$(curl -s -o /dev/null -m 2 -w '%{http_code}' "localhost:$port/metrics")
-		[ "$code" = 200 ] && code="up :$port" || code="down :$port"
-		printf '%-14s %-8s %-8s %-6s %-12s %-8s %s\n' "$(name_of "$n")" "$(env_of "$n")" running "$pid" "$up" "$age" "$code"
+		body=$(curl -sf -m 2 "localhost:$port/metrics") && code="up :$port" || code="down :$port"
+		build=$(printf '%s\n' "$body" | sed -n 's/^embercast_build_info{.*version="\([^"]*\)".*/\1/p' | head -1)
+		printf '%-14s %-8s %-8s %-6s %-12s %-8s %-16s %s\n' "$(name_of "$n")" "$(env_of "$n")" running "$pid" "$up" "$age" "${build:--}" "$code"
 	done
 }
 
