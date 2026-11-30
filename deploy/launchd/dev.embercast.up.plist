@@ -20,6 +20,10 @@
   <string>@REPO@</string>
   <key>RunAtLoad</key>
   <true/>
+  <!-- up.sh exits once all is started; without this launchd then kills
+       every process it started (same process group) -->
+  <key>AbandonProcessGroup</key>
+  <true/>
   <key>EnvironmentVariables</key>
   <dict>
     <!-- launchd's PATH lacks Homebrew: brew, jq, ollama -->
