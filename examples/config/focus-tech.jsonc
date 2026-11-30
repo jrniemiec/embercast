@@ -40,6 +40,21 @@
     "producthunt.com", "sifted.eu", "betakit.com", "theinformation.com",
   ],
 
+  // Feeds: accounts that post an organisation's announcements, item by item
+  // (what's-new bots). All posts of a feed's accounts are kept and go to one
+  // cluster, "<name>-feed-<feed>", instead of each item rising as its own
+  // story; that cluster rises when the feed is busier than usual, titled from
+  // its newest posts. DIDs, not handles (handles change): look one up with
+  // curl -s 'https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor=<handle>' | jq -r .did
+  // A feed rises only with min_authors accounts. May be empty: {}.
+  "feeds": {
+    "aws": [
+      "did:plc:nw6p3d24ytsnonusaazomao7", // aws-news.com
+      "did:plc:nuxq336q7evy536eidruhy65", // aws-snarkbot.lastweekinaws.com
+      "did:plc:anpxtwipdjbu3rmvtb7xisaf", // aws-skeetbot.lastweekinaws.com
+    ],
+  },
+
   // Limits that replace the chain config's values for this process only.
   // Measured on Thu 26 Nov: the general burst values (floor 1, min_count 10)
   // let 2 tech clusters rise all day; floor 0.2 and min_count 5, 23; with

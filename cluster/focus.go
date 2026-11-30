@@ -15,6 +15,7 @@ type Filter struct {
 	words   map[string]bool // one-word keywords
 	phrases []string        // keywords of several words, as " a b "
 	domains []string        // hosts, without "www."
+	authors map[string]bool // DIDs whose every post is kept (feed accounts)
 }
 
 // NewFilter returns the filter for keywords and domains. Keywords match
@@ -40,8 +41,22 @@ func NewFilter(keywords, domains []string) *Filter {
 	return f
 }
 
+// KeepAuthors makes f keep every post of these DIDs: a feed's accounts,
+// whose posts go to the feed's cluster whatever they say.
+func (f *Filter) KeepAuthors(dids ...string) {
+	if f.authors == nil {
+		f.authors = map[string]bool{}
+	}
+	for _, d := range dids {
+		f.authors[d] = true
+	}
+}
+
 // Keeps reports whether v belongs to the focus area.
 func (f *Filter) Keeps(v bus.Vector) bool {
+	if f.authors[v.Author] {
+		return true
+	}
 	for _, l := range v.Links {
 		if f.domain(l) {
 			return true

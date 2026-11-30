@@ -62,6 +62,9 @@ func (t *Tracker) Tick(now time.Time) (ups []Update, evicted []*Cluster) {
 		switch {
 		case c.Rising && !was:
 			r.Change = burst.Start
+			if c.feed {
+				c.Label = Label{} // titled again: it announces something else now
+			}
 		case c.Rising:
 			r.Change = burst.Continue
 		case was:

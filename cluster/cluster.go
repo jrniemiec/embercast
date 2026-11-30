@@ -28,6 +28,7 @@ type Cluster struct {
 	Label   Label       // from classify; empty until titled
 
 	bursting bool      // between burst's Start and End
+	feed     bool      // a feed's cluster (Config.Feeds): samples are the newest posts
 	sum      []float32 // sum of the member vectors
 	centroid []float32 // sum, normalized
 	win      Window
@@ -87,8 +88,15 @@ func (c *Cluster) add(v bus.Vector, at time.Time, cfg Config) {
 		c.Last = at
 	}
 	c.win.Add(at, v.Author, v.Card)
-	if len(c.Samples) < cfg.Samples && !c.hasSample(v.Author) {
-		c.Samples = append(c.Samples, Sample{URI: v.URI, Author: v.Author, Text: v.Text, Card: v.Card})
+	s := Sample{URI: v.URI, Author: v.Author, Text: v.Text, Card: v.Card}
+	switch {
+	case c.feed && cfg.Samples > 0:
+		// A feed's cluster lives on: keep its newest posts, newest first,
+		// so the title says what it announces now.
+		c.Samples = append([]Sample{s}, c.Samples...)
+		c.Samples = c.Samples[:min(len(c.Samples), cfg.Samples)]
+	case len(c.Samples) < cfg.Samples && !c.hasSample(v.Author):
+		c.Samples = append(c.Samples, s)
 	}
 }
 

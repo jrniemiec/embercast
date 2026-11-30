@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 
 	"github.com/jrniemiec/embercast/burst"
 	"github.com/jrniemiec/embercast/cluster"
@@ -15,13 +16,14 @@ import (
 // cluster with -focus: one topic area, clustered beside the general cluster
 // with easier limits. Template: examples/config/focus-tech.jsonc.
 type Focus struct {
-	Name       string   `json:"name"`        // marks clusters and events, prefixes cluster IDs, names the lock, log and metrics
-	Keywords   []string `json:"keywords"`    // whole words or phrases, any case
-	Domains    []string `json:"domains"`     // link hosts; subdomains match too
-	MinAuthors int      `json:"min_authors"` // replaces cluster.min_authors
-	Window     Duration `json:"window"`      // replaces cluster.window
-	Floor      float64  `json:"floor"`       // replaces burst.floor: posts per bucket a new cluster is expected to get
-	MinCount   int      `json:"min_count"`   // replaces burst.min_count: posts in the recent buckets for a burst
+	Name       string              `json:"name"`        // marks clusters and events, prefixes cluster IDs, names the lock, log and metrics
+	Keywords   []string            `json:"keywords"`    // whole words or phrases, any case
+	Domains    []string            `json:"domains"`     // link hosts; subdomains match too
+	Feeds      map[string][]string `json:"feeds"`       // feed name -> account DIDs: all their posts go to one cluster per feed
+	MinAuthors int                 `json:"min_authors"` // replaces cluster.min_authors
+	Window     Duration            `json:"window"`      // replaces cluster.window
+	Floor      float64             `json:"floor"`       // replaces burst.floor: posts per bucket a new cluster is expected to get
+	MinCount   int                 `json:"min_count"`   // replaces burst.min_count: posts in the recent buckets for a burst
 }
 
 // focusName is what a name may be: it goes into cluster IDs, file names and
@@ -54,6 +56,23 @@ func (f Focus) Validate() error {
 	if len(f.Keywords) == 0 && len(f.Domains) == 0 {
 		errs = append(errs, errors.New("keywords and domains are both empty: nothing would be kept"))
 	}
+	seen := map[string]string{} // DID -> feed
+	for name, dids := range f.Feeds {
+		if !focusName.MatchString(name) {
+			errs = append(errs, fmt.Errorf("feeds: name %q: want lower-case letters and digits, starting with a letter", name))
+		}
+		if len(dids) == 0 {
+			errs = append(errs, fmt.Errorf("feeds: %s has no accounts", name))
+		}
+		for _, d := range dids {
+			if !strings.HasPrefix(d, "did:") {
+				errs = append(errs, fmt.Errorf("feeds: %s: %q is not a DID", name, d))
+			} else if other, ok := seen[d]; ok {
+				errs = append(errs, fmt.Errorf("feeds: %s is in both %s and %s", d, other, name))
+			}
+			seen[d] = name
+		}
+	}
 	if f.MinAuthors < 1 {
 		errs = append(errs, errors.New("min_authors must be at least 1"))
 	}
@@ -73,8 +92,24 @@ func (f Focus) Validate() error {
 func (f Focus) Apply(cc cluster.Config, bc burst.Config) (cluster.Config, burst.Config) {
 	cc.MinAuthors, cc.Window, cc.Focus = f.MinAuthors, f.Window.D(), f.Name
 	bc.Floor, bc.MinCount = f.Floor, f.MinCount
+	cc.Feeds = nil
+	for name, dids := range f.Feeds {
+		for _, d := range dids {
+			if cc.Feeds == nil {
+				cc.Feeds = map[string]string{}
+			}
+			cc.Feeds[d] = name
+		}
+	}
 	return cc, bc
 }
 
 // Filter returns the post filter for the focus file's keywords and domains.
-func (f Focus) Filter() *cluster.Filter { return cluster.NewFilter(f.Keywords, f.Domains) }
+// A feed's accounts are kept whatever they post.
+func (f Focus) Filter() *cluster.Filter {
+	flt := cluster.NewFilter(f.Keywords, f.Domains)
+	for _, dids := range f.Feeds {
+		flt.KeepAuthors(dids...)
+	}
+	return flt
+}

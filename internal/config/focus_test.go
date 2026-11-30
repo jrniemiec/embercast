@@ -27,6 +27,9 @@ func TestExampleFocusLoads(t *testing.T) {
 	if bc.Floor != 0.2 || bc.MinCount != 3 || bc.StartRatio != burst.DefaultConfig().StartRatio {
 		t.Fatalf("applied burst %+v", bc)
 	}
+	if cc.Feeds["did:plc:nw6p3d24ytsnonusaazomao7"] != "aws" {
+		t.Fatalf("feeds %v", cc.Feeds)
+	}
 	if err := errors.Join(cc.Validate(), bc.Validate()); err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +40,9 @@ func TestLoadFocusErrors(t *testing.T) {
 		{`{"name": "tech", "keywords": ["x"], "domains": [], "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5, "extra": 1}`, `unknown field "extra"`},
 		{`{"name": "Tech-1", "keywords": ["x"], "domains": [], "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5}`, `name "Tech-1"`},
 		{`{"name": "tech", "keywords": [], "domains": [], "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5}`, "both empty"},
+		{`{"name": "tech", "keywords": ["x"], "domains": [], "feeds": {"aws": ["aws-news.com"]}, "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5}`, "not a DID"},
+		{`{"name": "tech", "keywords": ["x"], "domains": [], "feeds": {"a": ["did:x"], "b": ["did:x"]}, "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5}`, "is in both"},
+		{`{"name": "tech", "keywords": ["x"], "domains": [], "feeds": {"aws": []}, "min_authors": 3, "window": "6h", "floor": 0.2, "min_count": 5}`, "no accounts"},
 		{`{"name": "tech", "keywords": ["x"], "domains": [], "window": "6h", "floor": 0.2, "min_count": 5}`, "min_authors"},
 		{`{"name": "tech", "keywords": ["x"], "domains": [], "min_authors": 3, "floor": 0.2, "min_count": 5}`, "window must be positive"},
 		{`{"name": "tech", "keywords": ["x"], "domains": [], "min_authors": 3, "window": "6h", "min_count": 5}`, "floor must be positive"},

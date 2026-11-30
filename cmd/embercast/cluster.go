@@ -367,6 +367,7 @@ func (r *clusterRun) tick(end time.Time) error {
 		switch {
 		case c.Rising && r.rising[c.ID].IsZero():
 			r.rising[c.ID] = end
+			delete(r.tries, c.ID) // a feed's cluster lost its title at the start: try again
 			if r.live {
 				r.logRising(c)
 			}

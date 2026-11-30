@@ -31,13 +31,14 @@ const (
 
 // Config sets the join threshold, the window and eviction.
 type Config struct {
-	Threshold    float32       // a post joins the nearest cluster at this cosine similarity or above
-	Window       time.Duration // posts and authors are counted over this much event time
-	Bucket       time.Duration // window bucket width; the window drops one bucket at a time
-	SingletonTTL time.Duration // a cluster nobody joined is evicted after this long
-	Samples      int           // example posts kept per cluster
-	MinAuthors   int           // a bursting cluster rises only with this many distinct authors in the window
-	Focus        string        // the focus area's name ("tech"): put before cluster IDs and on every cluster; empty for the general cluster
+	Threshold    float32           // a post joins the nearest cluster at this cosine similarity or above
+	Window       time.Duration     // posts and authors are counted over this much event time
+	Bucket       time.Duration     // window bucket width; the window drops one bucket at a time
+	SingletonTTL time.Duration     // a cluster nobody joined is evicted after this long
+	Samples      int               // example posts kept per cluster
+	MinAuthors   int               // a bursting cluster rises only with this many distinct authors in the window
+	Focus        string            // the focus area's name ("tech"): put before cluster IDs and on every cluster; empty for the general cluster
+	Feeds        map[string]string // author DID -> feed name: every post of a feed's accounts goes to that feed's one cluster
 }
 
 // DefaultConfig returns the defaults above.
@@ -93,6 +94,9 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 	if !at.After(now.Add(-s.cfg.Window)) {
 		return nil, false, nil
 	}
+	if name := s.cfg.Feeds[v.Author]; name != "" {
+		return s.assignFeed(name, v, at)
+	}
 	best, sim := s.nearest(v.Vector)
 	if best != nil && sim >= s.cfg.Threshold {
 		best.add(v, at, s.cfg)
@@ -101,6 +105,26 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 	c = newCluster(v, at, s.cfg)
 	s.live = append(s.live, c)
 	s.byID[c.ID] = c
+	return c, true, nil
+}
+
+// assignFeed puts v into the cluster of feed name, starting it if needed.
+// A feed is one or more accounts that post an organisation's announcements
+// (the AWS what's-new bots): one cluster for all of it, so each item does
+// not rise as a story of its own.
+func (s *Set) assignFeed(name string, v bus.Vector, at time.Time) (*Cluster, bool, error) {
+	id := "feed-" + name
+	if s.cfg.Focus != "" {
+		id = s.cfg.Focus + "-" + id
+	}
+	if c := s.byID[id]; c != nil {
+		c.add(v, at, s.cfg)
+		return c, false, nil
+	}
+	c := newCluster(v, at, s.cfg)
+	c.ID, c.feed = id, true
+	s.live = append(s.live, c)
+	s.byID[id] = c
 	return c, true, nil
 }
 
@@ -151,6 +175,9 @@ func scan(cs []*Cluster, v []float32) (*Cluster, float32) {
 	var best *Cluster
 	var sim float32 = -2
 	for _, c := range cs {
+		if c.feed {
+			continue // only its feed's posts join it
+		}
 		if d := embed.Dot(v, c.centroid); d > sim {
 			best, sim = c, d
 		}
