@@ -214,7 +214,12 @@ launchd-uninstall:
 	-launchctl bootout gui/$$(id -u)/$(LAUNCHD_LABEL)
 	rm -f $(LAUNCHD_PLIST)
 
-down: down-services
+# Everything down, the reverse of make up: the embercast processes (all envs)
+# first, so none is left running against a stopped Kafka, then the services.
+down:
+	deploy/procs.sh stop all prod
+	deploy/procs.sh stop all fallback
+	brew services stop node_exporter grafana prometheus kafka ollama
 
 # Open the GitHub repo in the browser.
 git-repo:
