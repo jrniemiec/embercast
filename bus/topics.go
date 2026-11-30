@@ -120,7 +120,8 @@ func (s Spec) Configs() map[string]string {
 
 // Consumer groups. One group per job, named after the subcommand, so Kafka
 // tracks each job's offsets separately and two jobs reading the same topic do
-// not steal each other's messages.
+// not steal each other's messages. Cluster, wikiwatch, match and web join no
+// group (NewReaderSince): their names only label the readers in the metrics.
 const (
 	GroupEmbed        = "embercast.embed"
 	GroupCluster      = "embercast.cluster"

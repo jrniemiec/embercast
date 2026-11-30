@@ -34,6 +34,7 @@ type Record struct {
 type Consumer struct {
 	cl    *kgo.Client
 	topic string
+	group bool // false: a reader (NewReaderSince), which cannot commit
 
 	consumed, pollErrors prometheus.Counter
 	lagGauge             prometheus.Gauge
@@ -56,26 +57,58 @@ func NewConsumer(brokers []string, group, topic string, latest bool, timeout tim
 }
 
 // NewConsumerSince is NewConsumer starting from the first message published
-// at or after since, by Kafka record time. For a group that never commits,
-// every start reads from there: work cluster uses it to rebuild its state by
-// replay. A group that commits starts there only until its first commit
-// (work embed -since).
+// at or after since, by Kafka record time. The group starts there only until
+// its first commit (work embed -since).
 func NewConsumerSince(brokers []string, group, topic string, since time.Time, timeout time.Duration) (*Consumer, error) {
 	return newConsumer(brokers, group, topic, kgo.NewOffset().AfterMilli(since.UnixMilli()), timeout, func([]int32) {})
 }
 
+// NewReaderSince reads every partition of topic from the first message
+// published at or after since, by Kafka record time, with no consumer group:
+// for a process that rebuilds its state by replay at each start and never
+// commits (work cluster, match, wikiwatch, web). The position is kept only
+// in this client, so after a Kafka restart it continues after the last
+// message read; a group would have no commit to resume from and read again
+// from since, counting the replay twice. label names the reader in the
+// metrics (their group label). Commit is an error.
+func NewReaderSince(brokers []string, label, topic string, since time.Time, timeout time.Duration) (*Consumer, error) {
+	return newReader(brokers, label, topic, kgo.NewOffset().AfterMilli(since.UnixMilli()), timeout)
+}
+
+// NewReaderLatest is NewReaderSince starting at the newest message: only
+// what is published from now on.
+func NewReaderLatest(brokers []string, label, topic string, timeout time.Duration) (*Consumer, error) {
+	return newReader(brokers, label, topic, kgo.NewOffset().AtEnd(), timeout)
+}
+
+func newReader(brokers []string, label, topic string, start kgo.Offset, timeout time.Duration) (*Consumer, error) {
+	return connect(newMetered(label, topic), brokers, timeout,
+		kgo.SeedBrokers(brokers...),
+		kgo.ConsumeTopics(topic),
+		kgo.ConsumeStartOffset(start),
+		// Kafka lost data the client cannot place: go on from the end
+		// rather than read again what may already be counted.
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtEnd()),
+	)
+}
+
+func newMetered(label, topic string) *Consumer {
+	return &Consumer{topic: topic, lag: map[int32]int64{},
+		consumed:   consumedTotal.WithLabelValues(topic, label),
+		pollErrors: pollErrorsTotal.WithLabelValues(topic, label),
+		lagGauge:   consumerLag.WithLabelValues(topic, label)}
+}
+
 func newConsumer(brokers []string, group, topic string, reset kgo.Offset, timeout time.Duration, revoked func(partitions []int32)) (*Consumer, error) {
-	c := &Consumer{topic: topic, lag: map[int32]int64{},
-		consumed:   consumedTotal.WithLabelValues(topic, group),
-		pollErrors: pollErrorsTotal.WithLabelValues(topic, group),
-		lagGauge:   consumerLag.WithLabelValues(topic, group)}
+	c := newMetered(group, topic)
+	c.group = true
 	lost := func(_ context.Context, _ *kgo.Client, m map[string][]int32) {
 		if ps := m[topic]; len(ps) > 0 {
 			c.forget(ps)
 			revoked(ps)
 		}
 	}
-	cl, err := kgo.NewClient(
+	return connect(c, brokers, timeout,
 		kgo.SeedBrokers(brokers...),
 		kgo.ConsumerGroup(group),
 		kgo.ConsumeTopics(topic),
@@ -85,6 +118,12 @@ func newConsumer(brokers []string, group, topic string, reset kgo.Offset, timeou
 		kgo.OnPartitionsRevoked(lost),
 		kgo.OnPartitionsLost(lost),
 	)
+}
+
+// connect makes c's client with opts and checks that a broker answers
+// within timeout.
+func connect(c *Consumer, brokers []string, timeout time.Duration, opts ...kgo.Opt) (*Consumer, error) {
+	cl, err := kgo.NewClient(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("kafka consumer: %w", err)
 	}
@@ -159,17 +198,25 @@ func (c *Consumer) setLag() {
 }
 
 // Done lets a pending rebalance run. Until it is called, revoked cannot be.
-func (c *Consumer) Done() { c.cl.AllowRebalance() }
+// A reader has no rebalances; Done does nothing.
+func (c *Consumer) Done() {
+	if c.group {
+		c.cl.AllowRebalance()
+	}
+}
 
 // Commit marks r and everything before it in its partition as done: a
 // restart, or another member, resumes after it. Commit in offset order.
 func (c *Consumer) Commit(ctx context.Context, r Record) error {
+	if !c.group {
+		return fmt.Errorf("kafka %s: commit on a reader with no consumer group", c.topic)
+	}
 	if err := c.cl.CommitRecords(ctx, r.rec); err != nil {
 		return fmt.Errorf("kafka %s: commit partition %d offset %d: %w", c.topic, r.Partition, r.Offset, err)
 	}
 	return nil
 }
 
-// Close leaves the group and closes the client. Commit first: whatever is
-// not committed is read again.
+// Close leaves the group, if any, and closes the client. Commit first:
+// whatever is not committed is read again.
 func (c *Consumer) Close() { c.cl.Close() }

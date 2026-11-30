@@ -142,9 +142,9 @@ func runWeb(args []string, cfg config.Config) error {
 		var c *bus.Consumer
 		var err error
 		if t.since.IsZero() {
-			c, err = bus.NewConsumer(cfg.Kafka.Brokers, group, t.topic, true, cfg.Kafka.FlushTimeout.D(), func([]int32) {})
+			c, err = bus.NewReaderLatest(cfg.Kafka.Brokers, group, t.topic, cfg.Kafka.FlushTimeout.D())
 		} else {
-			c, err = bus.NewConsumerSince(cfg.Kafka.Brokers, group, t.topic, t.since, cfg.Kafka.FlushTimeout.D())
+			c, err = bus.NewReaderSince(cfg.Kafka.Brokers, group, t.topic, t.since, cfg.Kafka.FlushTimeout.D())
 		}
 		if err != nil {
 			stop()

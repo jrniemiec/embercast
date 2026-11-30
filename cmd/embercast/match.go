@@ -97,7 +97,7 @@ func workMatch(args []string, cfg config.Config) error {
 	mc := cfg.Match.Config(cfg.Event)
 	fs := flag.NewFlagSet("work match", flag.ContinueOnError)
 	sinkName := fs.String("sink", "kafka", "where events go: kafka (the -out topic) or stdout")
-	group := fs.String("group", "", "consumer group prefix, e.g. "+bus.GroupMatch+"; it never commits, so the name only labels the readers (<prefix>.<topic>)")
+	group := fs.String("group", "", "reader name prefix, e.g. "+bus.GroupMatch+"; no consumer group is joined (nothing is committed), the name only labels the readers in the metrics (<prefix>.<topic>)")
 	in := fs.String("in", "", "topic the clusters are read from, e.g. "+bus.TopicClusters)
 	spikes := fs.String("spikes", "", "topic the spiking pages are read from, e.g. "+bus.TopicSpikes)
 	out := fs.String("out", "", "topic the events go to (-sink=kafka), e.g. "+bus.TopicEvents+"; also read at start to close stale events")
@@ -181,7 +181,7 @@ func workMatch(args []string, cfg config.Config) error {
 	topics := []string{*in, *spikes}
 	consumers := make(map[string]*bus.Consumer)
 	for _, topic := range topics {
-		c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group+"."+topic, topic, since, cfg.Kafka.FlushTimeout.D())
+		c, err := bus.NewReaderSince(cfg.Kafka.Brokers, *group+"."+topic, topic, since, cfg.Kafka.FlushTimeout.D())
 		if err != nil {
 			return err
 		}
@@ -545,7 +545,7 @@ func (r *matchRun) publish(e *event.Event) error {
 // reads the whole topic (compacted: about one message per event), after
 // publishDirty, so the last message of each ID is the newest.
 func (r *matchRun) closeStale(ctx context.Context, brokers []string, group string, timeout time.Duration) error {
-	c, err := bus.NewConsumerSince(brokers, group, r.events, time.Unix(0, 0), timeout)
+	c, err := bus.NewReaderSince(brokers, group, r.events, time.Unix(0, 0), timeout)
 	if err != nil {
 		return err
 	}

@@ -63,7 +63,7 @@ func workWikiwatch(args []string, cfg config.Config) error {
 	sinkName := fs.String("sink", "kafka", "where spikes go: kafka (the -out topic) or stdout")
 	in := fs.String("in", "", "topic the edits are read from, e.g. "+bus.TopicEdits)
 	out := fs.String("out", "", "topic the spikes go to (-sink=kafka), e.g. "+bus.TopicSpikes)
-	group := fs.String("group", "", "consumer group, e.g. "+bus.GroupWikiwatch+"; it never commits, so the name only labels the reader")
+	group := fs.String("group", "", "reader name, e.g. "+bus.GroupWikiwatch+"; no consumer group is joined (nothing is committed), the name only labels the reader in the metrics")
 	replay := fs.Duration("replay", cfg.Wikiwatch.Replay.D(), "how much of -in to read again at start (wikiwatch.replay)")
 	summary := fs.Bool("summary", cfg.Wikiwatch.Summary, "fetch spiking pages' first lines from Wikipedia (wikiwatch.summary)")
 	fs.Usage = func() {
@@ -105,7 +105,7 @@ func workWikiwatch(args []string, cfg config.Config) error {
 
 	start := time.Now()
 	since := start.Add(-*replay)
-	c, err := bus.NewConsumerSince(cfg.Kafka.Brokers, *group, *in, since, cfg.Kafka.FlushTimeout.D())
+	c, err := bus.NewReaderSince(cfg.Kafka.Brokers, *group, *in, since, cfg.Kafka.FlushTimeout.D())
 	if err != nil {
 		return err
 	}
