@@ -16,14 +16,18 @@ import (
 // cluster with -focus: one topic area, clustered beside the general cluster
 // with easier limits. Template: examples/config/focus-tech.jsonc.
 type Focus struct {
-	Name       string              `json:"name"`        // marks clusters and events, prefixes cluster IDs, names the lock, log and metrics
-	Keywords   []string            `json:"keywords"`    // whole words or phrases, any case
-	Domains    []string            `json:"domains"`     // link hosts; subdomains match too
-	Feeds      map[string][]string `json:"feeds"`       // feed name -> account DIDs: all their posts go to one cluster per feed
-	MinAuthors int                 `json:"min_authors"` // replaces cluster.min_authors
-	Window     Duration            `json:"window"`      // replaces cluster.window
-	Floor      float64             `json:"floor"`       // replaces burst.floor: posts per bucket a new cluster is expected to get
-	MinCount   int                 `json:"min_count"`   // replaces burst.min_count: posts in the recent buckets for a burst
+	Name         string              `json:"name"`          // marks clusters and events, prefixes cluster IDs, names the lock, log and metrics
+	Keywords     []string            `json:"keywords"`      // whole words or phrases, any case
+	Domains      []string            `json:"domains"`       // link hosts; subdomains match too
+	Feeds        map[string][]string `json:"feeds"`         // feed name -> account DIDs: all their posts go to one cluster per feed
+	Threshold    float32             `json:"threshold"`     // replaces cluster.threshold
+	SingletonTTL Duration            `json:"singleton_ttl"` // replaces cluster.singleton_ttl
+	MinAuthors   int                 `json:"min_authors"`   // replaces cluster.min_authors
+	Window       Duration            `json:"window"`        // replaces cluster.window
+	Bucket       Duration            `json:"bucket"`        // replaces burst.bucket
+	Recent       int                 `json:"recent"`        // replaces burst.recent: closed buckets scored together
+	Floor        float64             `json:"floor"`         // replaces burst.floor: posts per bucket a new cluster is expected to get
+	MinCount     int                 `json:"min_count"`     // replaces burst.min_count: posts in the recent buckets for a burst
 }
 
 // focusName is what a name may be: it goes into cluster IDs, file names and
@@ -73,6 +77,18 @@ func (f Focus) Validate() error {
 			seen[d] = name
 		}
 	}
+	if f.Threshold <= 0 || f.Threshold > 1 {
+		errs = append(errs, errors.New("threshold must be in (0, 1]"))
+	}
+	if f.SingletonTTL <= 0 || f.SingletonTTL > f.Window {
+		errs = append(errs, errors.New("singleton_ttl must be positive and at most window"))
+	}
+	if f.Bucket <= 0 {
+		errs = append(errs, errors.New("bucket must be positive"))
+	}
+	if f.Recent < 1 {
+		errs = append(errs, errors.New("recent must be at least 1"))
+	}
 	if f.MinAuthors < 1 {
 		errs = append(errs, errors.New("min_authors must be at least 1"))
 	}
@@ -90,7 +106,9 @@ func (f Focus) Validate() error {
 
 // Apply returns cc and bc with the focus file's limits, and cc with its name.
 func (f Focus) Apply(cc cluster.Config, bc burst.Config) (cluster.Config, burst.Config) {
+	cc.Threshold, cc.SingletonTTL = f.Threshold, f.SingletonTTL.D()
 	cc.MinAuthors, cc.Window, cc.Focus = f.MinAuthors, f.Window.D(), f.Name
+	bc.Bucket, bc.Recent = f.Bucket.D(), f.Recent
 	bc.Floor, bc.MinCount = f.Floor, f.MinCount
 	cc.Feeds = nil
 	for name, dids := range f.Feeds {

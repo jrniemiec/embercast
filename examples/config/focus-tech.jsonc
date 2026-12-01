@@ -30,6 +30,16 @@
     // launches, unicorn, acquisition, series a were mostly other things)
     "startup", "startups", "venture capital", "product hunt", "funding round", "seed round",
     "y combinator",
+    // companies and products (tested Mon 30 Nov)
+    "microsoft", "samsung", "intel", "amd", "tsmc", "qualcomm", "ibm", "salesforce",
+    "semiconductor", "semiconductors", "chipmaker", "gpu", "gpus", "cpu", "data center", "data centers", "datacenter",
+    "iphone", "ipad", "macbook", "macos", "ios", "android", "windows 11", "firefox", "mozilla",
+    "copilot", "grok", "perplexity", "midjourney", "xai", "deepfake",
+    "robotics", "humanoid", "waymo", "self-driving", "quantum computing",
+    "cybersecurity", "cyberattack", "hackers", "ddos", "encryption",
+    "big tech", "silicon valley", "tech industry",
+    "jensen huang", "zuckerberg", "sam altman", "tim cook", "sundar pichai", "satya nadella",
+    "machine learning", "google deepmind", "deepmind", "falcon 9", "robotaxi", "ai safety", "ai research", "ai chips", "tech companies", "tech giants", "tech stocks", "neural network", "large language model", "meta ai", "apple intelligence", "google cloud", "amazon web services", "apple silicon", "spacex launch", "chatbot", "chatbots",
   ],
 
   // …or one of its links or its link card points to one of these hosts
@@ -38,6 +48,9 @@
     "github.com", "gitlab.com", "ycombinator.com", "arstechnica.com",
     "theregister.com", "theverge.com", "techcrunch.com", "lwn.net",
     "producthunt.com", "sifted.eu", "betakit.com", "theinformation.com",
+    "wired.com", "engadget.com", "bleepingcomputer.com", "tomshardware.com", "404media.co",
+    "therecord.media", "thenextweb.com", "9to5mac.com", "9to5google.com", "macrumors.com",
+    "venturebeat.com", "zdnet.com", "krebsonsecurity.com",
   ],
 
   // Feeds: accounts that post an organisation's announcements, item by item
@@ -56,11 +69,16 @@
   },
 
   // Limits that replace the chain config's values for this process only.
-  // Measured on Thu 26 Nov: the general burst values (floor 1, min_count 10)
-  // let 2 tech clusters rise all day; floor 0.2 and min_count 5, 23; with
-  // min_count 3, 37 (about 5 more real stories, the rest promo, bots and repeats).
-  "min_authors": 3,   // cluster.min_authors: a bursting cluster rises with this many distinct authors (general: 5)
-  "window": "6h0m0s", // cluster.window: posts and distinct authors are counted over this much post time (general: 1h)
-  "floor": 0.2,       // burst.floor: posts per 5-minute bucket a new cluster is expected to get (general: 1)
-  "min_count": 3,     // burst.min_count: posts in the recent buckets (15 minutes) for a burst (general: 10)
+  // Tech stories are small and slow: a few posts an hour from a few authors.
+  // Chosen Mon 30 Nov with local/techsim over 23 h of posts: ~54 rising tech
+  // clusters a day instead of ~24 with the earlier limits, about 26 real
+  // stories instead of ~8; the rest discussion and promo.
+  "threshold": 0.84,         // cluster.threshold: a post joins at this cosine similarity or above (general: 0.884)
+  "singleton_ttl": "3h0m0s", // cluster.singleton_ttl: a cluster nobody joined is evicted after this long (general: 30m); at most window
+  "min_authors": 3,          // cluster.min_authors: a bursting cluster rises with this many distinct authors (general: 5)
+  "window": "6h0m0s",        // cluster.window: posts and distinct authors are counted over this much post time (general: 1h)
+  "bucket": "15m0s",         // burst.bucket: posts are counted per bucket of post time (general: 5m); keep under event.fade_after (30m)
+  "recent": 8,               // burst.recent: closed buckets scored together, here the last 2 hours (general: 3)
+  "floor": 0.125,            // burst.floor: posts per bucket a new cluster is expected to get (general: 1)
+  "min_count": 4,            // burst.min_count: posts in the recent buckets for a burst (general: 10)
 }
