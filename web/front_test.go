@@ -122,6 +122,8 @@ func TestFrontPages(t *testing.T) {
 		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/table">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},
 		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/table#e1">Table</a>`, "quote &lt;b&gt;", "</html>"}},
+		{"/front?day=2026-11-19", 200, []string{"Thursday, November 19, 2026", `href="/front/e1"`, "stories · the day", `href="/front?day=2026-11-20"`, "</html>"}},
+		{"/front?day=bad", 200, []string{`data-ids="e1 e2"`}},
 		{"/front/nope", 404, []string{"This story has ended", `<a href="/table">Table</a>`, "</html>"}},
 	} {
 		code, body := get(c.url)
@@ -132,6 +134,66 @@ func TestFrontPages(t *testing.T) {
 			if !strings.Contains(body, w) {
 				t.Errorf("%s: no %q", c.url, w)
 			}
+		}
+	}
+}
+
+// closedOn returns a closed, unconfirmed story that ran from first to last.
+func closedOn(id, kind string, voices int, first, last time.Time) *event.Event {
+	e := story(id, kind, "sports", voices, false)
+	e.State, e.Expired, e.FirstSeen, e.ClosedAt = event.Closed, true, first, last
+	return e
+}
+
+func TestDayLayout(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now) // Nov 19, 3 pm
+	d18 := time.Date(2026, 11, 18, 0, 0, 0, 0, time.Local)
+	d19 := d18.AddDate(0, 0, 1)
+	l.ApplyEvent(closedOn("meme", "meme", 900, d18.Add(10*time.Hour), d18.Add(14*time.Hour)))
+	l.ApplyEvent(closedOn("news", "news", 20, d18.Add(9*time.Hour), d18.Add(12*time.Hour))) // news ranks first
+	l.ApplyEvent(closedOn("late", "news", 10, d18.Add(22*time.Hour), d19.Add(3*time.Hour))) // over midnight
+	l.ApplyEvent(story("open", "news", "sports", 30, true))                                 // since Nov 19, 2 pm
+	stale := closedOn("stale", "news", 99, d18.Add(9*time.Hour), d18.Add(11*time.Hour))
+	stale.Stale = true
+	l.ApplyEvent(stale)
+	merged := closedOn("merged", "news", 99, d18.Add(9*time.Hour), d18.Add(11*time.Hour))
+	merged.MergedInto = "news"
+	l.ApplyEvent(merged)
+	old := closedOn("old", "news", 99, d18.AddDate(0, 0, -40), d18.AddDate(0, 0, -40).Add(time.Hour))
+	l.ApplyEvent(old)
+
+	ids := func(day time.Time) string { return strings.Join(l.dayLayout(day).ids(), " ") }
+	if got, want := ids(d18), "meme news late"; got != want { // meme leads: 900 voices
+		t.Errorf("Nov 18: %q, want %q", got, want)
+	}
+	if got, want := ids(d19), "open late"; got != want {
+		t.Errorf("Nov 19: %q, want %q", got, want)
+	}
+	if got := ids(d18.AddDate(0, 0, -1)); got != "" {
+		t.Errorf("Nov 17: %q, want none", got)
+	}
+
+	v := l.frontDay(d18, now)
+	if v.Prev != "" || v.Next != "/front" || v.Lead == nil || v.Lead.Sentence != "Since 10:00 am. Ended 2:00 pm." {
+		t.Errorf("Nov 18 page: prev %q, next %q, lead %+v", v.Prev, v.Next, v.Lead)
+	}
+	if lv := l.front(stripView{}, now); lv.Prev != "/front?day=2026-11-18" {
+		t.Errorf("live page prev %q", lv.Prev)
+	}
+	if _, ok := l.story("meme", now); !ok {
+		t.Error("a closed story's page is gone")
+	}
+
+	l.Prune(d18.AddDate(0, 0, 40)) // Nov 18 is now past pastDays
+	if got := ids(d18); got != "" {
+		t.Errorf("after prune: %q, want none", got)
+	}
+}
+
+func TestPastDay(t *testing.T) {
+	for q, want := range map[string]bool{"": false, "bad": false, "2026-11-19": false, "2026-11-20": false, "2026-11-18": true} {
+		if _, ok := pastDay(q, now); ok != want {
+			t.Errorf("%q: %v, want %v", q, ok, want)
 		}
 	}
 }

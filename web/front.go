@@ -17,7 +17,9 @@ import (
 // The front page (/front) shows the open stories as a newspaper: the biggest
 // large, the rest as briefs by category, and a page per story. It is
 // rendered once per request; front.js asks every minute whether there are
-// stories the page does not have (a new edition).
+// stories the page does not have (a new edition). A day page
+// (/front?day=YYYY-MM-DD) is the same layout over the stories that ran on a
+// past day, without the live parts.
 
 // Sizes that need no config.
 const (
@@ -32,6 +34,8 @@ const (
 	storyEdits   = 4  // edits shown per Wikipedia page
 	storyTopics  = 12 // clusters listed on a story's page
 	editorWeight = 5  // one Wikipedia editor ranks like this many voices
+	dayBriefs    = 50 // briefs on a day page beyond the top places; the rest are left out
+	dayWiki      = 10 // Wikipedia-only stories on a day page
 )
 
 // tally is an event's current numbers. An open event's count its active
@@ -85,14 +89,17 @@ type frontItem struct {
 
 // news reports whether the item is an active news story or live event:
 // those get the large places first.
-func (f frontItem) news() bool {
-	return f.t.Active() && (f.e.Kind == "news" || f.e.Kind == "live_event")
-}
+func (f frontItem) news() bool { return f.t.Active() && f.wasNews() }
+
+// wasNews reports whether the item is a news story or live event, active or
+// not: a day page's ranking.
+func (f frontItem) wasNews() bool { return f.e.Kind == "news" || f.e.Kind == "live_event" }
 
 // canLead keeps a small burst the LLM called news off the top.
-func (f frontItem) canLead() bool {
-	return f.t.Active() && (f.t.HasB && f.t.HasW || f.t.Voices >= leadVoices)
-}
+func (f frontItem) canLead() bool { return f.t.Active() && f.couldLead() }
+
+// couldLead is canLead without being active: a day page's.
+func (f frontItem) couldLead() bool { return f.t.HasB && f.t.HasW || f.t.Voices >= leadVoices }
 
 // frontSection is one heading of briefs.
 type frontSection struct {
@@ -120,36 +127,70 @@ func (f frontLayout) ids() []string {
 	return out
 }
 
-// frontLayout ranks the open stories: active news and live events, then
-// other active ones, then quiet ones; within each by voices and editors,
-// then newest. Wikipedia-only ones have their own section. Call it with l.mu
-// held.
+// frontLayout ranks the open stories. Call it with l.mu held.
 func (l *Live) frontLayout() frontLayout {
-	var items, wiki []frontItem
+	var items []frontItem
 	for _, e := range l.events {
-		if !(filter{View: ViewOpen, Kind: KindStories}).match(e, l.day) {
-			continue
+		if (filter{View: ViewOpen, Kind: KindStories}).match(e, l.day) {
+			items = append(items, frontItem{e, tallyOf(e)})
 		}
-		it := frontItem{e, tallyOf(e)}
+	}
+	return layout(items, false)
+}
+
+// onDay reports whether e ran during the local day starting at day: started
+// before the day ended, and still open or closed after it began.
+func onDay(e *event.Event, day time.Time) bool {
+	return e.FirstSeen.Before(day.AddDate(0, 0, 1)) && (open(e) || !e.ClosedAt.Before(day))
+}
+
+// dayLayout ranks the stories that ran on the local day starting at day.
+// Call it with l.mu held.
+func (l *Live) dayLayout(day time.Time) frontLayout {
+	var items []frontItem
+	for _, e := range l.past {
+		if (filter{Kind: KindStories}).kindOK(e) && onDay(e, day) {
+			items = append(items, frontItem{e, tallyOf(e)})
+		}
+	}
+	return layout(items, true)
+}
+
+// layout places items: active news and live events, then other active ones,
+// then quiet ones; within each by voices and editors, then newest.
+// Wikipedia-only ones have their own section. For a past day (past) being
+// active does not count, and only the top places, dayBriefs and dayWiki are
+// kept.
+func layout(all []frontItem, past bool) frontLayout {
+	var items, wiki []frontItem
+	for _, it := range all {
 		if it.t.HasB {
 			items = append(items, it)
 		} else {
 			wiki = append(wiki, it)
 		}
 	}
+	news, lead, active := frontItem.news, frontItem.canLead, func(it frontItem) bool { return it.t.Active() }
+	if past {
+		news, lead, active = frontItem.wasNews, frontItem.couldLead, func(frontItem) bool { return false }
+	}
 	rank := func(a, b frontItem) int {
 		return cmp.Or(
-			first(a.news(), b.news()),
-			first(a.t.Active(), b.t.Active()),
+			first(news(a), news(b)),
+			first(active(a), active(b)),
 			cmp.Compare(b.t.Voices+editorWeight*b.t.Editors, a.t.Voices+editorWeight*a.t.Editors),
 			b.t.LastSeen.Compare(a.t.LastSeen),
 			cmp.Compare(a.e.ID, b.e.ID))
 	}
 	slices.SortFunc(items, rank)
 	slices.SortFunc(wiki, rank)
-	if i := slices.IndexFunc(items, frontItem.canLead); i > 0 {
-		lead := items[i]
-		items = slices.Insert(slices.Delete(items, i, i+1), 0, lead)
+	if i := slices.IndexFunc(items, lead); i > 0 {
+		it := items[i]
+		items = slices.Insert(slices.Delete(items, i, i+1), 0, it)
+	}
+	if past {
+		items = items[:min(len(items), 1+frontSide+frontMid+dayBriefs)]
+		wiki = wiki[:min(len(wiki), dayWiki)]
 	}
 
 	n := min(len(items), 1+frontSide+frontMid)
@@ -269,7 +310,9 @@ type frontStory struct {
 	Spark                                  template.HTML
 	Quotes                                 []string // the lead's
 	Since, Burst, Posts, Edits             string   // a brief's line; "" when not counted
+	Voices, Editors                        string   // a day page brief's line instead; "" when none
 	Quiet                                  bool
+	Day                                    bool // on a day page
 }
 
 // frontStory builds it's story, w by h the size of its chart. Call it with
@@ -288,11 +331,36 @@ func (l *Live) frontStory(it frontItem, now time.Time, w, h float64) frontStory 
 	return s
 }
 
-// quotes returns the longest posts of e's largest active cluster.
+// dayStory builds it's story on the page of day: no chart, and its numbers
+// as people rather than rates, which say nothing about a past day.
+func dayStory(it frontItem, day time.Time) frontStory {
+	e, t := it.e, it.t
+	s := frontStory{ID: e.ID, Title: e.Title, Category: cmp.Or(e.Category, "other"), Summary: e.Summary,
+		Sentence: daySentence(e, day), Since: clock12(e.FirstSeen, day), Day: true}
+	if t.Voices > 0 {
+		s.Voices = comma(t.Voices)
+	}
+	if t.Editors > 0 {
+		s.Editors = comma(t.Editors)
+	}
+	return s
+}
+
+// daySentence is sentence on the page of day: "Since 2:30 pm. Ended 9:10
+// pm.", or "Still running." for an event not closed yet.
+func daySentence(e *event.Event, day time.Time) string {
+	if open(e) {
+		return "Since " + clock12(e.FirstSeen, day) + ". Still running."
+	}
+	return sentence(e, tally{}, day)
+}
+
+// quotes returns the longest posts of e's largest active cluster, or of its
+// largest one when e has closed.
 func quotes(e *event.Event) []string {
 	var big *event.Sighting
 	for i, s := range e.Sightings {
-		if s.Source == "bsky" && s.Active && (big == nil || s.Size > big.Size) {
+		if s.Source == "bsky" && (s.Active || !open(e)) && (big == nil || s.Size > big.Size) {
 			big = &e.Sightings[i]
 		}
 	}
@@ -383,6 +451,8 @@ func weatherWord(ratio float64) string {
 // frontView is the whole front page.
 type frontView struct {
 	Date, Clock string
+	Day         string // a day page's date, YYYY-MM-DD; "" on the live page
+	Prev, Next  string // links to the day before and after; "" when none
 	Count       int
 	Weather     weatherView
 	Lead        *frontStory // nil: no stories
@@ -401,26 +471,67 @@ func (l *Live) front(st stripView, now time.Time) frontView {
 	w := weather(l.panels(filter{View: ViewOpen, Kind: KindStories}, now), st)
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	lay := l.frontLayout()
+	v := l.edition(l.frontLayout(), func(it frontItem, w, h float64) frontStory { return l.frontStory(it, now, w, h) })
+	v.Date, v.Clock, v.Weather = now.Format("Monday, January 2, 2006"), now.Format("3:04 pm"), w
+	if l.firstDay().Before(l.day) {
+		v.Prev = dayURL(l.day.AddDate(0, 0, -1))
+	}
+	return v
+}
+
+// frontDay builds the page of the past local day starting at day; now is
+// the time it is built.
+func (l *Live) frontDay(day, now time.Time) frontView {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	v := l.edition(l.dayLayout(day), func(it frontItem, _, _ float64) frontStory { return dayStory(it, day) })
+	v.Date, v.Day = day.Format("Monday, January 2, 2006"), day.Format(time.DateOnly)
+	if day.After(l.firstDay()) {
+		v.Prev = dayURL(day.AddDate(0, 0, -1))
+	}
+	v.Next = "/front"
+	if next := day.AddDate(0, 0, 1); next.Before(midnight(now)) {
+		v.Next = dayURL(next)
+	}
+	return v
+}
+
+// dayURL is the link to the page of day.
+func dayURL(day time.Time) string { return "/front?day=" + day.Format(time.DateOnly) }
+
+// firstDay returns the local midnight of the oldest event held for the day
+// pages; today's when none is. Call it with l.mu held.
+func (l *Live) firstDay() time.Time {
+	first := l.day
+	for _, e := range l.past {
+		if d := midnight(e.FirstSeen.In(l.day.Location())); d.Before(first) {
+			first = d
+		}
+	}
+	return first
+}
+
+// edition fills a page's stories from lay, building each with story, w by
+// h the size of its chart. Call it with l.mu held.
+func (l *Live) edition(lay frontLayout, story func(it frontItem, w, h float64) frontStory) frontView {
 	ids := lay.ids()
-	v := frontView{Date: now.Format("Monday, January 2, 2006"), Clock: now.Format("3:04 pm"), Count: len(ids),
-		Weather: w, IDs: strings.Join(ids, " ")}
+	v := frontView{Count: len(ids), IDs: strings.Join(ids, " ")}
 	for i, it := range lay.top {
 		switch {
 		case i == 0:
-			s := l.frontStory(it, now, 600, 90)
+			s := story(it, 600, 90)
 			s.Quotes = quotes(it.e)
 			v.Lead = &s
 		case i <= frontSide:
-			v.Side = append(v.Side, l.frontStory(it, now, 150, 22))
+			v.Side = append(v.Side, story(it, 150, 22))
 		default:
-			v.Mid = append(v.Mid, l.frontStory(it, now, 150, 22))
+			v.Mid = append(v.Mid, story(it, 150, 22))
 		}
 	}
 	for _, sec := range lay.sections {
 		sv := frontSectionView{Name: sec.Name}
 		for _, it := range sec.items {
-			sv.Stories = append(sv.Stories, l.frontStory(it, now, 150, 22))
+			sv.Stories = append(sv.Stories, story(it, 150, 22))
 		}
 		v.Sections = append(v.Sections, sv)
 	}
@@ -493,6 +604,9 @@ func (l *Live) story(id string, now time.Time) (storyView, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	e := l.events[id]
+	if e == nil {
+		e = l.past[id] // closed, from a day page
+	}
 	if e == nil {
 		return storyView{}, false
 	}
@@ -609,10 +723,28 @@ func (l *Live) story(id string, now time.Time) (storyView, bool) {
 }
 
 func (s *Server) front(w http.ResponseWriter, r *http.Request) {
+	now := time.Now()
+	if day, ok := pastDay(r.URL.Query().Get("day"), now); ok {
+		s.write(w, "front", s.live.frontDay(day, now))
+		return
+	}
 	s.mu.Lock()
 	st := s.strip
 	s.mu.Unlock()
-	s.write(w, "front", s.live.front(st, time.Now()))
+	s.write(w, "front", s.live.front(st, now))
+}
+
+// pastDay parses q, YYYY-MM-DD, as a local day before now's; false when q is
+// empty, bad, today or later: the live page.
+func pastDay(q string, now time.Time) (time.Time, bool) {
+	if q == "" {
+		return time.Time{}, false
+	}
+	d, err := time.ParseInLocation(time.DateOnly, q, now.Location())
+	if err != nil || !d.Before(midnight(now)) {
+		return time.Time{}, false
+	}
+	return d, true
 }
 
 // frontEdition lists the stories on the front page now, for front.js to

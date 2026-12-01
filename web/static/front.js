@@ -28,7 +28,7 @@ const home = document.getElementById("home");
 if (home) {
   const fronts = location.origin + "/front";
   const ref = document.referrer;
-  if (ref === fronts || ref === location.origin + "/") sessionStorage.setItem("fromFront", "1");
+  if (ref === fronts || ref.startsWith(fronts + "?") || ref === location.origin + "/") sessionStorage.setItem("fromFront", "1");
   else if (!ref.startsWith(fronts + "/")) sessionStorage.removeItem("fromFront");
   const plain = ev => !(ev.metaKey || ev.ctrlKey || ev.shiftKey);
   home.addEventListener("click", ev => {

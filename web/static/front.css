@@ -48,3 +48,4 @@ header h1{position:relative}header #edition{position:absolute;left:calc(100% + 1
 @media(max-width:900px){header #edition{position:static;width:max-content;height:31px;transform:rotate(-4deg);margin:8px auto 4px}}
 .empty{padding:60px 0;text-align:center;font-style:italic}.fig svg{width:100%}
 .sw{margin-top:3px}.sw b{color:var(--ink);font-weight:600}.bar .sw{display:inline;margin:0 0 0 24px;color:var(--muted);font:600 13px var(--s)}.bar .sw a{color:var(--muted)}.sw a:hover{text-decoration:underline}
+.days{display:block;margin-top:3px}

@@ -15,6 +15,10 @@ import (
 // lost to a restart.
 const risingFor = 30 * time.Minute
 
+// pastDays is how many days back the day pages (/front?day=) go: events
+// that started earlier are dropped at midnight.
+const pastDays = 30
+
 // point is one burst score of a cluster, at the event time of its message.
 type point struct {
 	at    time.Time
@@ -36,6 +40,7 @@ type Live struct {
 	prices map[string]classify.Price
 
 	events map[string]*event.Event // open, and confirmed events closed today (see keep)
+	past   map[string]*event.Event // every event for the day pages, open or closed (see keepPast)
 	opened map[string]opening      // event ID → opened today, closed or not; merged-away ones left out
 	series map[string][]point      // cluster ID → burst scores within window
 	rising map[string]time.Time    // rising cluster ID → its last message
@@ -51,7 +56,7 @@ type Live struct {
 // pricing LLM calls with prices (classify.prices).
 func NewLive(window time.Duration, prices map[string]classify.Price, now time.Time) *Live {
 	return &Live{window: window, prices: prices, day: midnight(now),
-		events: map[string]*event.Event{}, opened: map[string]opening{},
+		events: map[string]*event.Event{}, past: map[string]*event.Event{}, opened: map[string]opening{},
 		series: map[string][]point{}, rising: map[string]time.Time{}, edits: map[string][]time.Time{}}
 }
 
@@ -71,6 +76,13 @@ func closedToday(e *event.Event, day time.Time) bool {
 		!e.Stale && !e.ClosedAt.Before(day)
 }
 
+// keepPast reports whether e belongs on the day pages: not merged into
+// another story, not closed by a restart (the restart rebuilds it under a new
+// ID), and started within pastDays of day.
+func keepPast(e *event.Event, day time.Time) bool {
+	return e.MergedInto == "" && !e.Stale && !e.FirstSeen.Before(day.AddDate(0, 0, -pastDays))
+}
+
 // ApplyEvent stores e, the newest message for its ID, and returns the one it
 // replaces (nil if none was held). Events neither open nor closed today are
 // dropped.
@@ -82,6 +94,11 @@ func (l *Live) ApplyEvent(e *event.Event) (old *event.Event) {
 		l.events[e.ID] = e
 	} else {
 		delete(l.events, e.ID)
+	}
+	if keepPast(e, l.day) {
+		l.past[e.ID] = e
+	} else {
+		delete(l.past, e.ID)
 	}
 	if e.MergedInto != "" || e.FirstSeen.Before(l.day) {
 		delete(l.opened, e.ID)
@@ -178,6 +195,11 @@ func (l *Live) Prune(now time.Time) {
 		for id, e := range l.events {
 			if !open(e) && !closedToday(e, day) {
 				delete(l.events, id)
+			}
+		}
+		for id, e := range l.past {
+			if !keepPast(e, day) {
+				delete(l.past, id)
 			}
 		}
 	}
