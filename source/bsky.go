@@ -72,6 +72,16 @@ const switchRollback = 10 * time.Second
 // Not configurable: it guards the time windows downstream, not this reader.
 const maxSkew = time.Hour
 
+// behindAfter is how many posts in a row older than maxSkew, none kept in
+// between, mark the host as behind: it serves old posts as new, and read
+// moves to the next host. A healthy host sends about one such post a minute
+// (a backdated import); on 2026-11-29 jetstream1.us-west fell 7 to 12 hours
+// behind and served only old posts for 23 hours.
+const behindAfter = 200
+
+// errBehind ends a connection to a host that is behind.
+var errBehind = errors.New("host is behind: only posts older than " + maxSkew.String())
+
 // Drop reasons, as they appear in the stats line.
 const (
 	dropBadJSON   = "bad json"
@@ -80,6 +90,7 @@ const (
 	dropOtherLang = "other language"
 	dropShort     = "too short"
 	dropScript    = "other script"
+	dropTooOld    = "too old"
 )
 
 // Bsky reads Bluesky posts from Jetstream. Every zero field takes its
@@ -148,7 +159,8 @@ type Emit func(p bus.Post, at BskyCursor) error
 //
 // Run starts on the first host. After FailoverAfter connections in a row
 // fail — refused, silent, or stalled before HealthyAfter — it moves to the
-// next host, wrapping around, and stays there until that one fails too.
+// next host, wrapping around, and stays there until that one fails too. A
+// host that is behind (behindAfter) is left at once.
 //
 // Run returns nil when ctx is cancelled, and the error when emit fails: a
 // sink that cannot write is not fixed by reconnecting.
@@ -200,9 +212,12 @@ func (b *Bsky) Run(ctx context.Context, from BskyCursor, emit Emit) error {
 		// Jetstream's routine disconnects come after minutes, and end with
 		// a close, not a timeout.
 		stalled := time.Since(started) < cfg.HealthyAfter && errors.Is(err, context.DeadlineExceeded)
-		if n > 0 && !stalled {
+		switch {
+		case errors.Is(err, errBehind):
+			failures = cfg.FailoverAfter
+		case n > 0 && !stalled:
 			failures = 0
-		} else {
+		default:
 			failures++
 		}
 		if failures >= cfg.FailoverAfter && len(cfg.URLs) > 1 {
@@ -233,6 +248,7 @@ func (e sinkError) Error() string { return "emit: " + e.err.Error() }
 func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact bool, pos *BskyCursor, emit Emit, log *elog.Logger, st *stats) (int, error) {
 	resuming := *pos != (BskyCursor{})
 	n := 0
+	old := 0 // posts too old in a row
 	for {
 		rctx, cancel := context.WithTimeout(ctx, b.ReadTimeout)
 		_, data, err := c.Read(rctx)
@@ -264,6 +280,16 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact b
 
 		st.readOne(time.UnixMicro(ev.TimeUS))
 		p, reason, clamped := toPost(ev, b.Lang, b.MinRunes, b.MinLatin)
+		switch reason {
+		case "":
+			old = 0
+		case dropTooOld:
+			if old++; old >= behindAfter {
+				*pos = BskyCursor{ev.Cursor, ev.TimeUS, u}
+				st.drop(reason)
+				return n, errBehind
+			}
+		}
 		if reason != "" {
 			st.drop(reason)
 			if elog.IsTrace() {
@@ -474,6 +500,9 @@ func toPost(ev jetstreamEvent, lang string, minRunes int, minLatin float64) (p b
 		return bus.Post{}, dropScript, false
 	}
 
+	if tooOld(r.CreatedAt, ev.TimeUS) {
+		return bus.Post{}, dropTooOld, false
+	}
 	at, clamped := eventTime(r.CreatedAt, ev.TimeUS)
 	p = bus.Post{
 		V:      bus.PostV,
@@ -526,10 +555,17 @@ func latinShare(text, title string) float64 {
 	return 1
 }
 
+// tooOld reports whether createdAt is more than maxSkew before Jetstream saw
+// the post: an old post, or a host serving old posts as new. Not news now.
+func tooOld(createdAt string, timeUS int64) bool {
+	t, err := time.Parse(time.RFC3339Nano, createdAt)
+	return err == nil && time.UnixMicro(timeUS).Sub(t) > maxSkew
+}
+
 // eventTime is the post's event time. createdAt is set by the client and is
-// sometimes wrong — 1970, or next year — which would break every time window
-// downstream, so when it is unparseable or more than maxSkew from when
-// Jetstream saw the post, the arrival time is used instead.
+// sometimes wrong — next year, or unparseable — which would break every time
+// window downstream, so then the arrival time is used instead. (A createdAt
+// more than maxSkew in the past is dropped before this: tooOld.)
 func eventTime(createdAt string, timeUS int64) (t time.Time, clamped bool) {
 	seen := time.UnixMicro(timeUS).UTC()
 	t, err := time.Parse(time.RFC3339Nano, createdAt)

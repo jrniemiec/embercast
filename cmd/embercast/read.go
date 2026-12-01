@@ -26,8 +26,10 @@ Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping posts
 declared as %q (-lang) of at least %d characters (bsky.min_runes), counting
 a link card's title, and with at least %g of their letters Latin
 (bsky.min_latin): the declared language is the app's setting, and many
-posts declared English are written in Cyrillic, CJK, Arabic and others. A post keeps its link card (url, title, description;
-GIF-picker cards ignored) and the full URLs it links to.
+posts declared English are written in Cyrillic, CJK, Arabic and others.
+Posts created more than an hour before Jetstream saw them are dropped as
+too old. A post keeps its link card (url, title, description; GIF-picker
+cards ignored) and the full URLs it links to.
 
 With -sink=kafka (the default), posts are published to the -out topic,
 keyed by author DID. With -sink=file, they are appended to one JSONL file per
@@ -46,7 +48,8 @@ Jetstream has several public hosts (bsky.urls), and read starts on the
 first, %s.
 After %d connections in a row fail — refused, silent, or stalled within
 bsky.healthy_after (bsky.failover_after) — it moves to the next host and
-logs "source failover".
+logs "source failover". A host serving only posts over an hour old (200
+in a row: it has fallen behind) is left at once.
 A cursor only applies on the host that gave it, so on another host, or
 after a restart whose cursor came from another host, read resumes by time,
 10 s early: those posts are written again.

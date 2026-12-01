@@ -13,7 +13,7 @@
 </head>
 <body>
 <div class="wrap" id="inside">
-<nav class="bar"><a id="home" href="/front">← Front page</a><span>The Embercast</span><span>{{with .Prev}}<a id="prev" href="/front/{{.}}">← Previous</a>{{end}}{{with .Next}}<a id="next" href="/front/{{.}}">Next →</a>{{end}}<nav class="sw"><b>Front page</b> | <a href="/table{{with .ID}}#{{.}}{{end}}">Table</a></nav></span></nav>
+<nav class="bar"><a id="home" href="/front">← Front page</a><span>The Embercast</span><span>{{with .Prev}}<a id="prev" href="/front/{{.}}">← Previous</a>{{end}}{{with .Next}}<a id="next" href="/front/{{.}}">Next →</a>{{end}}<nav class="sw"><b>Front page</b> | <a href="/table{{with .ID}}#{{.}}{{end}}">Table</a> | <a href="/table?focus=tech">Tech</a></nav></span></nav>
 <article id="art">
 {{if .Gone}}<h1>{{.Title}}</h1><p class="sum">It closed, or became part of another story.</p>{{else}}
 <div class="kick">{{.Category}}</div><h1>{{.Title}}</h1>

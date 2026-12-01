@@ -73,6 +73,7 @@ func TestToPostFilter(t *testing.T) {
 		{"declared english, written in japanese", postEvent(1, en, "転職サービスの比較とおすすめ情報、今すぐチェックしてください。よろしく！"), dropScript},
 		{"english quoting some russian", postEvent(1, en, "Zelensky said the words слава Україні again at the summit today"), ""},
 		{"accents are latin", postEvent(1, en, "Café owners in Zürich and Kraków say prices doubled since last year"), ""},
+		{"created hours before arrival", oldEvent(1, en, longText), dropTooOld},
 		{"short after trimming", postEvent(1, en, "   ok   "+strings.Repeat(" ", 40)), dropShort},
 		{"delete", `{"did":"d","time_us":1,"cursor":1,"kind":"commit","commit":{"operation":"delete","collection":"app.bsky.feed.post","rkey":"r"}}`, dropNotCreate},
 		{"identity event", `{"did":"d","time_us":1,"cursor":1,"kind":"identity","identity":{}}`, dropNotCreate},
@@ -342,6 +343,48 @@ func TestRunFailsOverFromASilentHost(t *testing.T) {
 	defer next.mu.Unlock()
 	if want := []string{"1794333492662637", "4"}; !slices.Equal(next.cursors, want) {
 		t.Errorf("second host asked for %q, want %q (time less 10 s, then its own cursor)", next.cursors, want)
+	}
+}
+
+// oldEvent is postEvent created ten hours before Jetstream saw it.
+func oldEvent(cursor int64, langs []string, text string) string {
+	return strings.Replace(postEvent(cursor, langs, text), "2026-11-10T17:58:22.408Z", "2026-11-10T07:58:22.408Z", 1)
+}
+
+// A host serving only old posts as new is left at once, without waiting for
+// FailoverAfter failed connections.
+func TestRunFailsOverFromAHostBehind(t *testing.T) {
+	en := []string{"en"}
+	var old []string
+	for i := range behindAfter {
+		old = append(old, oldEvent(int64(10+i), en, longText))
+	}
+	behind := &jetstream{scripts: [][]string{old}} // held open after the old posts
+	next := &jetstream{scripts: [][]string{{postEvent(3, en, longText)}}}
+	s1, s2 := httptest.NewServer(behind), httptest.NewServer(next)
+	defer s1.Close()
+	defer s2.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var got []BskyCursor
+	b := &Bsky{URLs: []string{wsURL(s1), wsURL(s2)}, FailoverAfter: 5,
+		ReadTimeout: time.Second, FirstRetry: time.Millisecond}
+	err := b.Run(ctx, BskyCursor{}, func(_ bus.Post, at BskyCursor) error {
+		got = append(got, at)
+		cancel()
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(got) != 1 || got[0].URL != wsURL(s2) || got[0].Cursor != 3 {
+		t.Errorf("emitted %+v, want cursor 3 from the second host only", got)
+	}
+	behind.mu.Lock()
+	defer behind.mu.Unlock()
+	if len(behind.cursors) != 1 {
+		t.Errorf("behind host connected %d times, want 1", len(behind.cursors))
 	}
 }
 

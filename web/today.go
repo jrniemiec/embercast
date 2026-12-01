@@ -363,6 +363,7 @@ type stripView struct {
 	Cost, Lag, Clock         string
 	LagHigh                  bool
 	Grafana                  string // URL; "" for no link
+	Tech                     bool   // the page is the tech table: the nav marks Tech, not Table
 }
 
 // risingCount returns how many clusters are rising.

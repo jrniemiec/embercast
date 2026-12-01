@@ -1,19 +1,28 @@
 package web
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jrniemiec/embercast/internal/elog"
 )
 
 // logRequests logs one line per request once it is served: what was asked,
-// by whom, and how it went. Prometheus scrapes are counted but not logged.
-func (s *Server) logRequests(next http.Handler) http.Handler {
+// by whom, and how it went, and whether the public listener served it; there
+// also the name the visitor gave (empty when refused).
+// Prometheus scrapes are counted but not logged.
+func (s *Server) logRequests(next http.Handler, public bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		var v *visit
+		if public {
+			v = &visit{}
+			r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
+		}
 		rw := &recorder{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(rw, r)
 		route := r.Pattern // set by the mux on r itself
@@ -27,16 +36,33 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		if r.URL.Path == "/metrics" {
 			return // a scrape every 15 s would drown the log
 		}
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
 		s.log.Info(elog.MsgRequestServed,
-			elog.Method, r.Method, elog.URL, r.URL.RequestURI(),
+			elog.Method, r.Method, elog.URL, logURL(r.URL),
 			elog.Status, rw.status, elog.Bytes, rw.bytes,
 			elog.Took, time.Since(start).Round(time.Millisecond).String(),
-			elog.Remote, ip, elog.UserAgent, r.UserAgent(), elog.Referer, r.Referer())
+			elog.Remote, clientIP(r, public), elog.Public, public, elog.User, userOf(r),
+			elog.UserAgent, r.UserAgent(), elog.Referer, r.Referer())
 	})
+}
+
+// clientIP is who asked. On the public listener every request comes from
+// the local Tailscale proxy, which puts the visitor's address first in
+// X-Forwarded-For; only that proxy can reach the public listener, so the
+// header is trusted there and nowhere else.
+func clientIP(r *http.Request, public bool) string {
+	if public {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if ip := strings.TrimSpace(first); ip != "" {
+				return ip
+			}
+		}
+	}
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return ip
 }
 
 // recorder keeps the status and body size a handler wrote.

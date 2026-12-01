@@ -281,6 +281,17 @@
     "addr": ":8080",            // where the page is served
     "series_window": "6h0m0s",  // how far back the sparklines go; read again at every start
     "strip_every": "5s",        // how often the top strip and panels are pushed to open pages
+    // A second listener for the internet (Tailscale Funnel: tailscale funnel
+    // --bg 8081), with the pages only: no /metrics, no Grafana link. Keep it
+    // on 127.0.0.1 so Funnel is the only way in; empty: none.
+    "public_addr": "",
+    // The key a public link carries (https://<host>/?key=<token>); it sets a
+    // cookie and the key leaves the URL. Anything else gets a 404. At least
+    // 32 characters: openssl rand -hex 24. A new token signs everyone out.
+    "public_token": "",
+    // How long the cookie a public link sets lets a browser in. Counted
+    // from the visit with ?key=; opening the link again starts it anew.
+    "public_cookie": "720h0m0s",
   },
 
   // Each long-running process serves /metrics (OpenMetrics) and /debug/level

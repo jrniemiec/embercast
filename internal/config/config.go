@@ -97,11 +97,15 @@ type Web struct {
 	Addr         string   `json:"addr"`          // where the page is served
 	SeriesWindow Duration `json:"series_window"` // how far back the sparklines go; read again at every start
 	StripEvery   Duration `json:"strip_every"`   // how often the top strip and panels are pushed to open pages
+	PublicAddr   string   `json:"public_addr"`   // a second listener for the internet (Tailscale Funnel), behind public_token; empty: none
+	PublicToken  string   `json:"public_token"`  // the key a public link carries (?key=); at least 32 characters
+	PublicCookie Duration `json:"public_cookie"` // how long the cookie a public link sets lets a browser in
 }
 
 // Config returns the web settings w describes.
 func (w Web) Config() web.Config {
-	return web.Config{Addr: w.Addr, SeriesWindow: w.SeriesWindow.D(), StripEvery: w.StripEvery.D()}
+	return web.Config{Addr: w.Addr, SeriesWindow: w.SeriesWindow.D(), StripEvery: w.StripEvery.D(),
+		PublicAddr: w.PublicAddr, PublicToken: w.PublicToken, PublicCookie: w.PublicCookie.D()}
 }
 
 // Metrics configures each process's /metrics port.
@@ -499,6 +503,7 @@ func Default() Config {
 			Addr:         web.DefaultAddr,
 			SeriesWindow: Duration(web.DefaultSeriesWindow),
 			StripEvery:   Duration(web.DefaultStripEvery),
+			PublicCookie: Duration(web.DefaultPublicCookie),
 		},
 		Metrics: Metrics{Ports: map[string]int{
 			"read bsky": 9101, "read wiki": 9102,

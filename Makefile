@@ -14,7 +14,7 @@ LOGS    ?= local/logs
 ARCHIVE ?= local/data/archive
 TABLE   ?= bsky_posts
 
-.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down launchd-install launchd-run launchd-uninstall services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo
+.PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down launchd-install launchd-run launchd-uninstall services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo share-link funnel-on funnel-off funnel-status visitors visitors-follow
 
 build:
 	@mkdir -p bin
@@ -186,6 +186,35 @@ sql:
 # An archive table's columns and types, as DuckDB reads them: make archive-schema TABLE=bsky_posts
 archive-schema:
 	@duckdb -c "DESCRIBE SELECT * FROM '$(ARCHIVE)/$(TABLE)/*/*.parquet'"
+
+# The link that opens the front page from the internet (Tailscale Funnel,
+# web.public_token); warns when web or Funnel is not serving it. NAME=alice
+# adds &user=alice: that visitor's requests are logged under the name.
+share-link:
+	@deploy/share-link.sh $(if $(NAME),-user $(NAME))
+
+# Tailscale Funnel: publish web.public_addr's port to the internet (in the
+# background, kept across reboots) and print the link; stop publishing;
+# show what is published. on and off ask for the sudo password.
+funnel-on:
+	@port=$$(deploy/share-link.sh -port) && sudo tailscale funnel --bg $$port
+	@deploy/share-link.sh
+
+funnel-off:
+	sudo tailscale funnel reset
+	@tailscale funnel status
+
+funnel-status:
+	@tailscale funnel status
+
+# Who used the public page: per visitor IP, first and last visit, pages,
+# device; then refused requests. make visitors SINCE=2026-11-30 (default today)
+visitors:
+	@deploy/visitors.sh $(SINCE)
+
+# The same as they come: one line per page view or refused request; Ctrl-C stops.
+visitors-follow:
+	@deploy/visitors.sh -f
 
 # Everything up: brew services, topics, every embercast process not running
 # (all envs). Safe to repeat; launchd runs the same script at login.

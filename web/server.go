@@ -29,7 +29,11 @@ const (
 	DefaultSeriesWindow = 6 * time.Hour
 	DefaultStripEvery   = 5 * time.Second
 	DefaultGrafana      = "http://mini.local:3000/d/embercast-pipeline" // the Pipeline health dashboard
+	DefaultPublicCookie = 30 * 24 * time.Hour                           // how long a public link lets a browser in
 )
+
+// techFocus is the focus area the nav's Tech link filters the table on.
+const techFocus = "tech"
 
 // Timings that need no config.
 const (
@@ -45,6 +49,9 @@ type Config struct {
 	SeriesWindow time.Duration // how far back the sparklines go
 	StripEvery   time.Duration // how often the strip and panels are pushed
 	Grafana      string        // dashboard the table links to; empty: no link
+	PublicAddr   string        // a second listener for the internet, behind PublicToken; empty: none
+	PublicToken  string        // the key a public link carries
+	PublicCookie time.Duration // how long the cookie a public link sets lasts
 }
 
 // Validate reports the first bad value.
@@ -56,6 +63,12 @@ func (c Config) Validate() error {
 		return fmt.Errorf("series_window %s is below %s", c.SeriesWindow, slot)
 	case c.StripEvery <= 0:
 		return fmt.Errorf("strip_every %s is not positive", c.StripEvery)
+	case c.PublicAddr != "" && len(c.PublicToken) < MinTokenLen:
+		return fmt.Errorf("public_token must be at least %d characters with public_addr set (openssl rand -hex 24)", MinTokenLen)
+	case c.PublicAddr != "" && c.PublicCookie < time.Minute:
+		return fmt.Errorf("public_cookie %s is below 1m", c.PublicCookie)
+	case c.PublicAddr != "" && c.PublicAddr == c.Addr:
+		return errors.New("public_addr is the same as addr")
 	}
 	return nil
 }
@@ -69,6 +82,7 @@ var staticFS embed.FS
 // subscriber is one open page's SSE stream.
 type subscriber struct {
 	f         filter
+	public    bool // came through the public listener: no Grafana link
 	lastVisit time.Time
 	ch        chan []byte // SSE messages; closed when the page is dropped
 	panels    []byte      // the panels last sent; only pushStrip touches it
@@ -129,9 +143,9 @@ func (s *Server) ApplyEvent(e *event.Event) {
 	}
 }
 
-// Run serves until ctx is done, pushing the strip and panels every
-// StripEvery and pruning the model every minute.
-func (s *Server) Run(ctx context.Context) error {
+// routes returns the handler for one listener. The public one has the
+// pages only, behind the token: no /metrics or /debug/level.
+func (s *Server) routes(public bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.front)
 	mux.HandleFunc("GET /table", s.page)
@@ -142,20 +156,55 @@ func (s *Server) Run(ctx context.Context) error {
 	mux.HandleFunc("GET /front/{id}", s.story)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	if public {
+		return s.logRequests(s.gate(mux), true)
+	}
 	metrics.Mount(mux)
+	return s.logRequests(mux, false)
+}
+
+// Run serves until ctx is done, pushing the strip and panels every
+// StripEvery and pruning the model every minute.
+func (s *Server) Run(ctx context.Context) error {
 	pagesConnected.WithLabelValues().Set(0)
+	type listener struct {
+		addr   string
+		public bool
+	}
+	listeners := []listener{{s.cfg.Addr, false}}
+	if s.cfg.PublicAddr != "" {
+		listeners = append(listeners, listener{s.cfg.PublicAddr, true})
+	}
 
 	// Requests share ctx, so open SSE streams end when it does; no write
 	// timeout, since an SSE response never finishes.
-	hs := &http.Server{Addr: s.cfg.Addr, Handler: s.logRequests(mux), ReadHeaderTimeout: 10 * time.Second,
-		BaseContext: func(net.Listener) context.Context { return ctx }}
-	ln, err := net.Listen("tcp", s.cfg.Addr)
-	if err != nil {
-		return err
+	var servers []*http.Server
+	errc := make(chan error, len(listeners))
+	for _, l := range listeners {
+		ln, err := net.Listen("tcp", l.addr)
+		if err != nil {
+			for _, hs := range servers {
+				hs.Close()
+			}
+			return err
+		}
+		hs := &http.Server{Handler: s.routes(l.public), ReadHeaderTimeout: 10 * time.Second,
+			BaseContext: func(net.Listener) context.Context { return ctx }}
+		servers = append(servers, hs)
+		s.log.Info(elog.MsgServing, "addr", ln.Addr().String(), "public", l.public)
+		go func() { errc <- hs.Serve(ln) }()
 	}
-	s.log.Info(elog.MsgServing, "addr", ln.Addr().String())
-	errc := make(chan error, 1)
-	go func() { errc <- hs.Serve(ln) }()
+	shutdown := func() error {
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var first error
+		for _, hs := range servers {
+			if err := hs.Shutdown(sctx); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	}
 
 	s.tickStrip(time.Now())
 	strip := time.NewTicker(s.cfg.StripEvery)
@@ -165,10 +214,9 @@ func (s *Server) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			return hs.Shutdown(sctx)
+			return shutdown()
 		case err := <-errc:
+			shutdown()
 			return err
 		case now := <-strip.C:
 			s.tickStrip(now)
@@ -208,12 +256,29 @@ func (s *Server) pushStrip(now time.Time) {
 	s.mu.Lock()
 	st := s.strip
 	s.mu.Unlock()
-	strip, err := s.render("strip", st)
-	if err != nil {
-		s.log.Error(elog.MsgRenderFailed, "template", "strip", elog.Err, err.Error())
-		return
+	// The strip differs by listener (Grafana link) and by the nav's
+	// current page (Table or Tech): rendered once per kind of page.
+	type kind struct{ public, tech bool }
+	strips := map[kind][]byte{}
+	stripFor := func(k kind) ([]byte, error) {
+		if b, ok := strips[k]; ok {
+			return b, nil
+		}
+		v := st
+		v.Tech = k.tech
+		if k.public {
+			v.Grafana = ""
+		}
+		b, err := s.render("strip", v)
+		strips[k] = b
+		return b, err
 	}
 	for _, sub := range subs {
+		strip, err := stripFor(kind{sub.public, sub.f.Focus == techFocus})
+		if err != nil {
+			s.log.Error(elog.MsgRenderFailed, "template", "strip", elog.Err, err.Error())
+			return
+		}
 		panels, err := s.render("panels", s.live.panels(sub.f, now))
 		if err != nil {
 			s.log.Error(elog.MsgRenderFailed, "template", "panels", elog.Err, err.Error())
@@ -266,6 +331,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	st := s.strip
 	s.mu.Unlock()
+	if isPublic(r) {
+		st.Grafana = ""
+	}
+	st.Tech = f.Focus == techFocus
 	pv := pageView{Strip: st, Panels: s.live.panels(f, now), Rows: s.live.rows(f, now, lastVisit),
 		Since: clock(lastVisit, now), Closed: f.View == ViewClosed}
 	for _, v := range []struct{ View, Label, Tip string }{
@@ -315,7 +384,7 @@ func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	sub := &subscriber{f: filterFrom(r.URL.Query()), lastVisit: time.Now(), ch: make(chan []byte, subBuffer)}
+	sub := &subscriber{f: filterFrom(r.URL.Query()), public: isPublic(r), lastVisit: time.Now(), ch: make(chan []byte, subBuffer)}
 	if sec, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); err == nil {
 		sub.lastVisit = time.Unix(sec, 0)
 	}
@@ -327,10 +396,12 @@ func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
 	n := len(s.subs)
 	pagesConnected.WithLabelValues().Set(float64(n))
 	s.mu.Unlock()
-	s.log.Info(elog.MsgPageConnected, "pages", n, "remote", r.RemoteAddr)
+	ip := clientIP(r, sub.public)
+	user := userOf(r)
+	s.log.Info(elog.MsgPageConnected, "pages", n, elog.Remote, ip, elog.Public, sub.public, elog.User, user)
 	defer func() {
 		s.drop(sub)
-		s.log.Info(elog.MsgPageDisconnected, "remote", r.RemoteAddr)
+		s.log.Info(elog.MsgPageDisconnected, elog.Remote, ip, elog.Public, sub.public, elog.User, user)
 	}()
 
 	fmt.Fprint(w, ": connected\n\n")

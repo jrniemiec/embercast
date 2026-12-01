@@ -158,7 +158,9 @@ const (
 	URL       = "url"    // path and query, as requested
 	Status    = "status" // HTTP status code
 	Bytes     = "bytes"  // response body size
-	Remote    = "remote" // client IP
+	Remote    = "remote" // client IP; on the public listener, the visitor's as the proxy forwards it
+	Public    = "public" // served by the public listener (Tailscale Funnel)
+	User      = "user"   // the name a public visitor gave (&user=); anonymous without one
 	UserAgent = "user_agent"
 	Referer   = "referer"
 )

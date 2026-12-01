@@ -26,6 +26,11 @@ shows its summary, posts, shared links and Wikipedia edits. "closed today"
 lists the confirmed events that closed today. /front shows the same open
 events as a newspaper, with a page per story.
 
+With web.public_addr set, the same pages are also served there for the
+internet (Tailscale Funnel), behind web.public_token: a link with
+?key=<token> sets a cookie and redirects without the key; anything else
+gets a 404. The public listener has no /metrics and no Grafana link.
+
 At start it reads the whole -events topic (compacted), the last %s of -in
 (clusters) and -edits (the sparklines, web.series_window) and today's -calls
 (LLM cost), then follows them and -posts (rates, lag). All five topics are

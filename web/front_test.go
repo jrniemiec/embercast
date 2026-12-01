@@ -1,7 +1,6 @@
 package web
 
 import (
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -98,13 +97,7 @@ func TestFrontPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.tickStrip(now)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.front)
-	mux.HandleFunc("GET /table", s.page)
-	mux.HandleFunc("GET /event/{id}", s.event)
-	mux.HandleFunc("GET /front", s.front)
-	mux.HandleFunc("GET /front/edition", s.frontEdition)
-	mux.HandleFunc("GET /front/{id}", s.story)
+	mux := s.routes(false)
 	get := func(url string) (int, string) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
@@ -115,13 +108,13 @@ func TestFrontPages(t *testing.T) {
 		code int
 		want []string
 	}{
-		{"/", 200, []string{`data-ids="e1 e2"`, `<a href="/table">Table</a>`}},
-		{"/table", 200, []string{`<a href="/front">Front page</a>`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`, `href="/table?view=closed"`, `href="/table?focus=tech"`}},
-		{"/table?focus=tech", 200, []string{`data-id="e2"`, `href="/table?focus=tech&amp;view=closed"`, `class="f on" href="/table"`}},
+		{"/", 200, []string{`data-ids="e1 e2"`, `<a href="/table">Table</a> | <a href="/table?focus=tech">Tech</a>`}},
+		{"/table", 200, []string{`<a href="/front">Front page</a>`, `<b>Table</b> | <a href="/table?focus=tech"`, `<a href="http://g/d/x" target="_blank" rel="noopener"`, `data-id="e1"`, `href="/table?view=closed"`, `href="/table?focus=tech"`}},
+		{"/table?focus=tech", 200, []string{`<a href="/table">Table</a> | <b>Tech</b>`, `data-id="e2"`, `href="/table?focus=tech&amp;view=closed"`, `class="f on" href="/table"`}},
 		{"/event/e1", 200, []string{`href="/front/e1"`}},
 		{"/front", 200, []string{`data-ids="e1 e2"`, `href="/front/e1"`, "quote &lt;b&gt;", `<a href="/table">Table</a>`, "</html>"}},
 		{"/front/edition", 200, []string{"e1 e2"}},
-		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/table#e1">Table</a>`, "quote &lt;b&gt;", "</html>"}},
+		{"/front/e1", 200, []string{"In figures", `href="/front/e2"`, `<a href="/table#e1">Table</a> | <a href="/table?focus=tech">Tech</a>`, "quote &lt;b&gt;", "</html>"}},
 		{"/front?day=2026-11-19", 200, []string{"Thursday, November 19, 2026", `href="/front/e1"`, "stories · the day", `href="/front?day=2026-11-20"`, "</html>"}},
 		{"/front?day=bad", 200, []string{`data-ids="e1 e2"`}},
 		{"/front/nope", 404, []string{"This story has ended", `<a href="/table">Table</a>`, "</html>"}},
