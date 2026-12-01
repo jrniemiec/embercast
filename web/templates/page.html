@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>embercast · today</title>
+<title>embercast · {{if .Day}}{{.Day}}{{else}}today{{end}}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/style.css">
@@ -11,10 +11,11 @@
 <script src="/static/sse.js"></script>
 <script src="/static/page.js" defer></script>
 </head>
-<body hx-ext="sse" sse-connect="{{.SSE}}">
+<body{{with .SSE}} hx-ext="sse" sse-connect="{{.}}"{{end}}>
 <div class="wrap">
   <div class="top" sse-swap="strip">{{template "strip" .Strip}}</div>
-  <div class="panels" sse-swap="panels">{{template "panels" .Panels}}</div>
+  {{if .Day}}<div class="dayhead"><b>{{.Day}}</b><span>the day's events, not live</span><nav>{{with .Prev}}<a href="{{.}}">‹ Day before</a>{{end}}{{if and .Prev .Next}} · {{end}}{{with .Next}}<a href="{{.}}">{{if $.NextToday}}Today{{else}}Day after{{end}} ›</a>{{end}}</nav></div>
+  {{else}}<div class="panels" sse-swap="panels">{{template "panels" .Panels}}</div>{{end}}
 
   <div class="filters">
     {{range .Views}}<a class="v{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
@@ -22,19 +23,20 @@
     {{range .Kinds}}<a class="f{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
     {{end}}{{with .Focuses}}<span class="gap"></span>
     {{range .}}<a class="f{{if .On}} on{{end}}" href="{{.URL}}"{{with .Tip}} data-qtip="{{.}}"{{end}}>{{.Label}}</a>
-    {{end}}{{end}}<span class="since" data-qtip="First seen since your last visit"><b>{{.NewCount}}</b> new since {{.Since}}</span>
+    {{end}}{{end}}{{if not .Day}}<span class="since" data-qtip="First seen since your last visit"><b>{{.NewCount}}</b> new since {{.Since}}</span>{{end}}
     <button class="f tips" type="button">tips on</button>
   </div>
 
   <table>
     <thead><tr>
       <th data-qtip="When it started; B or W: first source">First seen</th><th data-qtip="Headline and key names">Event</th><th class="hide-m" data-qtip="Related page; from: when its edits spiked">Wikipedia</th><th class="hide-m" data-qtip="Topic, as the LLM assigns it">Category</th><th class="hide-m" data-qtip="Story type, as the LLM assigns it">Kind</th>
-      <th data-qtip="B Bluesky, W Wikipedia; dim: no longer active">Sources</th><th data-qtip="Bars: burst score; ticks: Wikipedia edits">Last 6 h</th><th class="r" data-qtip="Posts in the last 15 min ÷ expected; amber over 12; —: quiet now">Burst</th><th class="r" data-qtip="Posts in the last hour, active topics; —: none active">Posts/h</th><th class="r hide-m" data-qtip="Wikipedia edits in the last hour, active pages; —: none active">Edits/h</th>
-      <th class="r hide-m" data-qtip="{{if .Closed}}When it ended{{else}}Since its last change{{end}}">{{if .Closed}}Closed{{else}}Updated{{end}}</th>
+      <th data-qtip="B Bluesky, W Wikipedia; dim: no longer active">Sources</th>{{if .Day}}<th class="r" data-qtip="People posting about it, in its largest Bluesky topic">Voices</th><th class="r hide-m" data-qtip="Wikipedia editors, on its busiest page">Editors</th><th class="r hide-m" data-qtip="When it ended; open: still running">Closed</th>
+    {{else}}<th data-qtip="Bars: burst score; ticks: Wikipedia edits">Last 6 h</th><th class="r" data-qtip="Posts in the last 15 min ÷ expected; amber over 12; —: quiet now">Burst</th><th class="r" data-qtip="Posts in the last hour, active topics; —: none active">Posts/h</th><th class="r hide-m" data-qtip="Wikipedia edits in the last hour, active pages; —: none active">Edits/h</th>
+      <th class="r hide-m" data-qtip="{{if .Closed}}When it ended{{else}}Since its last change{{end}}">{{if .Closed}}Closed{{else}}Updated{{end}}</th>{{end}}
     </tr></thead>
     <tbody sse-swap="new" hx-swap="afterbegin">{{range .Rows}}{{template "row" .}}{{end}}</tbody>
   </table>
-  {{if not .Rows}}<p class="empty">No events{{if .Closed}} closed today{{end}}.</p>{{end}}
+  {{if not .Rows}}<p class="empty">No events{{if .Day}} that day{{else if .Closed}} closed today{{end}}.</p>{{end}}
 
   <footer>
     <span><span style="color:var(--social)">■</span> Bluesky burst score</span>

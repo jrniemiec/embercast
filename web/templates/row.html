@@ -4,9 +4,12 @@
   <td class="wp hide-m">{{if .Wiki}}{{if .WikiURL}}<a href="{{.WikiURL}}" target="_blank" rel="noopener">{{.Wiki}}</a>{{else}}{{.Wiki}}{{end}}<span class="since">from {{.WikiSince}}</span>{{end}}</td>
   <td class="hide-m">{{.Category}}</td><td class="hide-m">{{.Kind}}</td>
   <td class="src"><span class="b{{if not .BActive}} off{{end}}">{{if .HasB}}B{{else}}·{{end}}</span><span class="w{{if not .WActive}} off{{end}}">{{if .HasW}}W{{else}}·{{end}}</span></td>
-  <td>{{.Spark}}</td>
+  {{if .Day}}<td class="r">{{or .Voices "—"}}</td>
+  <td class="r hide-m">{{or .Editors "—"}}</td>
+  <td class="r hide-m">{{.Ended}}</td>
+  {{else}}<td>{{.Spark}}</td>
   <td class="r burst{{if .BurstHi}} hi{{end}}">{{if .Burst}}{{.Burst}}{{else}}<span class="none">—</span>{{end}}</td>
   <td class="r">{{if .Posts}}{{.Posts}}{{else}}<span class="none">—</span>{{end}}</td>
   <td class="r hide-m">{{if .Edits}}{{.Edits}}{{else}}<span class="none">—</span>{{end}}</td>
-  <td class="r hide-m">{{.Updated}}</td>
+  <td class="r hide-m">{{.Updated}}</td>{{end}}
 </tr>{{end}}

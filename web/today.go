@@ -37,14 +37,16 @@ var kindChips = []struct{ Kind, Label, Tip string }{
 }
 
 // filter is what a page shows: a view, a kind and a focus area ("" for
-// every event, focus or not).
+// every event, focus or not); on a day table, the day (YYYY-MM-DD) instead
+// of the view.
 type filter struct {
 	View, Kind, Focus string
+	Day               string // checked by the page; "" on the live table
 }
 
 // filterFrom reads a filter from a request's query, defaulting bad values.
 func filterFrom(q url.Values) filter {
-	f := filter{View: q.Get("view"), Kind: q.Get("kind"), Focus: q.Get("focus")}
+	f := filter{View: q.Get("view"), Kind: q.Get("kind"), Focus: q.Get("focus"), Day: q.Get("day")}
 	if f.View != ViewClosed {
 		f.View = ViewOpen
 	}
@@ -62,6 +64,9 @@ func (f filter) query() string {
 	}
 	if f.Focus != "" {
 		v.Set("focus", f.Focus)
+	}
+	if f.Day != "" {
+		v.Set("day", f.Day)
 	}
 	if len(v) == 0 {
 		return ""
@@ -103,6 +108,9 @@ type rowView struct {
 	Posts, Edits                        string // "" when the event has no such sighting, or (open) none active
 	Updated                             string // "3m ago", or "closed 12:55"
 	New                                 bool
+	// A day table's row: the day's totals instead of the live columns.
+	Day                    bool
+	Voices, Editors, Ended string // "" when the event has no such sighting; Ended "open" when it has not
 }
 
 // clock formats t as local HH:MM, with the date when it is not today's.
@@ -203,6 +211,60 @@ func (l *Live) rows(f filter, now, lastVisit time.Time) []rowView {
 	return out
 }
 
+// dayRows builds the rows of the events that ran on the local day starting
+// at day and pass f's kind and focus, newest first: the events the day's
+// front page is made from, with the day's totals.
+func (l *Live) dayRows(f filter, day, now time.Time) []rowView {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var es []*event.Event
+	for _, e := range l.past {
+		if f.kindOK(e) && (f.Focus == "" || e.Focus == f.Focus) && onDay(e, day) {
+			es = append(es, e)
+		}
+	}
+	slices.SortFunc(es, func(a, b *event.Event) int {
+		return cmp.Or(b.FirstSeen.Compare(a.FirstSeen), cmp.Compare(a.ID, b.ID))
+	})
+	out := make([]rowView, len(es))
+	for i, e := range es {
+		r := l.row(e, now, now)
+		t := tallyOf(e)
+		r.Day, r.FirstSeen, r.Ended = true, clock(e.FirstSeen, day), "open"
+		if t.HasB {
+			r.Voices = comma(t.Voices)
+		}
+		if t.HasW {
+			r.Editors = comma(t.Editors)
+		}
+		if !open(e) {
+			r.Ended = clock(e.ClosedAt, day)
+		}
+		out[i] = r
+	}
+	return out
+}
+
+// dayNav returns the links to the day before and after day, keeping f's
+// kind and focus: none before the oldest day held, the live table after
+// yesterday. today: the after link is the live table.
+func (l *Live) dayNav(f filter, day, now time.Time) (prev, next string, today bool) {
+	l.mu.RLock()
+	first := l.firstDay()
+	l.mu.RUnlock()
+	if day.After(first) {
+		g := f
+		g.Day = day.AddDate(0, 0, -1).Format(time.DateOnly)
+		prev = "/table" + g.query()
+	}
+	g := f
+	g.View, g.Day = ViewOpen, ""
+	if d := day.AddDate(0, 0, 1); d.Before(midnight(now)) {
+		g.Day = d.Format(time.DateOnly)
+	}
+	return prev, "/table" + g.query(), g.Day == ""
+}
+
 // detailView is a row's expanded space.
 type detailView struct {
 	ID, Title, Summary string
@@ -264,6 +326,9 @@ func (l *Live) detail(id string, now time.Time) (detailView, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	e := l.events[id]
+	if e == nil {
+		e = l.past[id] // a day table's row, pruned from the live events
+	}
 	if e == nil {
 		return detailView{}, false
 	}
@@ -364,6 +429,7 @@ type stripView struct {
 	LagHigh                  bool
 	Grafana                  string // URL; "" for no link
 	Tech                     bool   // the page is the tech table: the nav marks Tech, not Table
+	Day                      string // a day table's day, YYYY-MM-DD: the nav links stay on it
 }
 
 // risingCount returns how many clusters are rising.

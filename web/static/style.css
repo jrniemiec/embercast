@@ -54,6 +54,12 @@ body { background: var(--bg); color: var(--text); font: 12.5px/1.45 var(--mono);
 .filters .gap { width: 14px; }
 .closedat { color: var(--muted); }
 .filters .since { margin-left: auto; color: var(--muted); }
+.dayhead { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; margin-top: 14px; padding: 10px 12px; border: 1px solid var(--line); }
+.dayhead b { color: var(--text); font-weight: 600; }
+.dayhead span { color: var(--faint); }
+.dayhead nav { margin-left: auto; }
+.dayhead a { color: var(--muted); text-decoration: none; }
+.dayhead a:hover { color: var(--link-hover); }
 .filters .since b { color: var(--green); }
 
 /* ---------- table ---------- */

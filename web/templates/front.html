@@ -16,7 +16,7 @@
 </head>
 <body>
 {{if .Day}}<div class="wrap">{{else}}<div class="wrap" id="front" data-ids="{{.IDs}}" data-clock="{{.Clock}}">{{end}}
-<header><span>{{.Date}}<nav class="days">{{with .Prev}}<a href="{{.}}">‹ Day before</a>{{end}}{{if and .Prev .Next}} · {{end}}{{with .Next}}<a href="{{.}}">{{if eq . "/front"}}Today{{else}}Day after{{end}} ›</a>{{end}}</nav></span><h1>The Embercast{{if not .Day}}<span id="edition" hidden><b></b><a href="/front">Reload</a></span>{{end}}</h1><span>{{.Count}} stories · {{if .Day}}the day's edition{{else}}{{.Clock}} edition{{end}}<nav class="sw"><b>Front page</b> | <a href="/table">Table</a> | <a href="/table?focus=tech">Tech</a></nav></span></header>
+<header><span>{{.Date}}<nav class="days">{{with .Prev}}<a href="{{.}}">‹ Day before</a>{{end}}{{if and .Prev .Next}} · {{end}}{{with .Next}}<a href="{{.}}">{{if eq . "/front"}}Today{{else}}Day after{{end}} ›</a>{{end}}</nav></span><h1>The Embercast{{if not .Day}}<span id="edition" hidden><b></b><a href="/front">Reload</a></span>{{end}}</h1><span>{{.Count}} stories · {{if .Day}}the day's edition{{else}}{{.Clock}} edition{{end}}<nav class="sw"><b>Front page</b> | <a href="/table{{with .Day}}?day={{.}}{{end}}">Table</a> | <a href="/table?{{with .Day}}day={{.}}&amp;{{end}}focus=tech">Tech</a></nav></span></header>
 {{if not .Day}}{{template "weather" .Weather}}{{end}}
 {{if .Lead}}<div class="top"><article class="lead">{{template "frontstory" .Lead}}</article><div class="side">{{range .Side}}<article>{{template "frontstory" .}}</article>{{end}}</div></div>
 {{if .Mid}}<div class="mid">{{range .Mid}}<article>{{template "frontstory" .}}</article>{{end}}</div>{{end}}

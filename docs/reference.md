@@ -192,6 +192,7 @@ they cannot crowd out real stories.
 | `/front?day=YYYY-MM-DD` | the front page of a past day: the stories that ran that day, ranked the same way (last 30 days) |
 | `/front/<id>` | one story: summary, chart, what people are saying, shared links, Wikipedia pages and edits, topics |
 | `/table` | the Today table: every open event, live over server-sent events; filters for closed today, kind and focus |
+| `/table?day=YYYY-MM-DD` | the table of a past day: the events the day's front page is made from, with their voices, editors and close time; kind and focus filters, not live (last 30 days) |
 | `/table?focus=tech` | the same with only the tech focus area's events: the **Tech** link next to Front page and Table on every page |
 | `/event/<id>` | one table row expanded |
 | `/metrics` | Prometheus metrics |

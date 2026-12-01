@@ -190,3 +190,71 @@ func TestPastDay(t *testing.T) {
 		}
 	}
 }
+
+func TestDayTable(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now) // Nov 19, 3 pm
+	d18 := time.Date(2026, 11, 18, 0, 0, 0, 0, time.Local)
+	l.ApplyEvent(closedOn("meme", "meme", 900, d18.Add(10*time.Hour), d18.Add(14*time.Hour)))
+	news := closedOn("news", "news", 20, d18.Add(9*time.Hour), d18.Add(12*time.Hour))
+	news.Focus = "tech"
+	l.ApplyEvent(news)
+	l.ApplyEvent(closedOn("d17", "news", 5, d18.Add(-20*time.Hour), d18.Add(-19*time.Hour))) // Nov 17: the day before exists
+	l.ApplyEvent(story("open", "news", "sports", 30, true))                                  // today: not on Nov 18
+	delete(l.events, "meme")                                                                 // pruned from the live events, still held for the day pages
+	s, err := NewServer(Config{Grafana: "http://g/d/x"}, l, elog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tickStrip(now)
+	mux := s.routes(false)
+	get := func(url string) string {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != 200 {
+			t.Errorf("%s: %d", url, w.Code)
+		}
+		return w.Body.String()
+	}
+
+	for _, c := range []struct {
+		url       string
+		want, not []string
+	}{
+		{"/table?day=2026-11-18", []string{
+			"Wednesday, November 18, 2026", `data-id="meme"`, `data-id="news"`, // newest first: meme 10:00, news 09:00
+			`<td class="r">900</td>`, `<td class="r hide-m">14:00</td>`, ">Voices<",
+			`href="/table?day=2026-11-17">‹ Day before`, `href="/table?day=2026-11-19">Day after ›`, // handlers use the real date
+			`href="/front?day=2026-11-18">Front page`, `href="/table?day=2026-11-18&amp;focus=tech"`,
+			`href="/table?day=2026-11-18&amp;kind=news"`}, // the kind chips keep the day
+			[]string{`data-id="open"`, `data-id="d17"`, "sse-connect", "new since", ">Burst<", `href="/table?view=closed"`}},
+		{"/table?day=2026-11-18&focus=tech", []string{`data-id="news"`, "<b>Tech</b>", `href="/table?day=2026-11-18">Table`},
+			[]string{`data-id="meme"`}},
+		{"/table?day=2026-11-17", []string{`data-id="d17"`, `href="/table?day=2026-11-18">Day after ›`}, []string{"Day before"}},
+		{"/table?day=bad", []string{"sse-connect"}, []string{"dayhead"}},
+		{"/front?day=2026-11-18", []string{`href="/table?day=2026-11-18">Table`, `href="/table?day=2026-11-18&amp;focus=tech">Tech`}, nil},
+		{"/event/meme", []string{"Title meme"}, nil}, // a day table's row expands from the held events
+	} {
+		body := get(c.url)
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: no %s", c.url, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(body, n) {
+				t.Errorf("%s: has %s", c.url, n)
+			}
+		}
+	}
+	// The day after yesterday is the live table, keeping kind and focus.
+	if prev, next, today := l.dayNav(filter{View: ViewOpen, Focus: "tech", Day: "2026-11-18"}, d18, now); prev != "/table?day=2026-11-17&focus=tech" || next != "/table?focus=tech" || !today {
+		t.Errorf("Nov 18 nav: %q %q %v", prev, next, today)
+	}
+
+	// The day table leaves the live table's "new since" cookie alone.
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/table?day=2026-11-18", nil))
+	if cookieNamed(w, seenCookie) != nil {
+		t.Error("day table set the seen cookie")
+	}
+}

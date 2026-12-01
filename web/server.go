@@ -309,8 +309,12 @@ type pageView struct {
 	Rows     []rowView
 	NewCount int
 	Since    string
-	SSE      string // the updates URL: the filter, and the visit before this one
+	SSE      string // the updates URL: the filter, and the visit before this one; "" on a day table
 	Closed   bool
+	// A day table: the day's events, not live.
+	Day        string // e.g. "Sunday, November 29, 2026"; "" on the live table
+	Prev, Next string // links to the day before and after; "" when none
+	NextToday  bool   // Next is the live table
 }
 
 // seenCookie holds the time of the last page load, for "new since".
@@ -319,6 +323,11 @@ const seenCookie = "embercast_seen"
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	f := filterFrom(r.URL.Query())
+	if day, ok := pastDay(f.Day, now); ok {
+		s.dayPage(w, r, f, day, now)
+		return
+	}
+	f.Day = ""
 	lastVisit := now
 	if c, err := r.Cookie(seenCookie); err == nil {
 		if sec, err := strconv.ParseInt(c.Value, 10, 64); err == nil {
@@ -364,6 +373,33 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		sep = "&"
 	}
 	pv.SSE = "/updates" + q + sep + "since=" + strconv.FormatInt(lastVisit.Unix(), 10)
+	s.write(w, "page", pv)
+}
+
+// dayPage is the table of the events that ran on a past day: kind and
+// focus filters, the day's totals, no updates stream. It leaves the "new
+// since" cookie alone: that is the live table's.
+func (s *Server) dayPage(w http.ResponseWriter, r *http.Request, f filter, day, now time.Time) {
+	f.View = ViewOpen
+	s.mu.Lock()
+	st := s.strip
+	s.mu.Unlock()
+	if isPublic(r) {
+		st.Grafana = ""
+	}
+	st.Tech, st.Day = f.Focus == techFocus, f.Day
+	pv := pageView{Strip: st, Rows: s.live.dayRows(f, day, now), Day: day.Format("Monday, January 2, 2006")}
+	pv.Prev, pv.Next, pv.NextToday = s.live.dayNav(f, day, now)
+	for _, k := range kindChips {
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: ViewOpen, Kind: k.Kind, Focus: f.Focus, Day: f.Day}.query(), k.Tip, k.Kind == f.Kind})
+	}
+	for _, name := range s.live.focuses(f.Focus) {
+		to := filter{View: ViewOpen, Kind: f.Kind, Focus: name, Day: f.Day}
+		if name == f.Focus {
+			to.Focus = ""
+		}
+		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(), "Only events its own " + name + " cluster found; again for all", name == f.Focus})
+	}
 	s.write(w, "page", pv)
 }
 
