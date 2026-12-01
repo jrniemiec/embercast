@@ -69,6 +69,10 @@ func TestToPostFilter(t *testing.T) {
 		{"no langs", postEvent(1, nil, longText), dropNoLang},
 		{"not english", postEvent(1, []string{"nl"}, longText), dropOtherLang},
 		{"too short", postEvent(1, en, "Eens"), dropShort},
+		{"declared english, written in russian", postEvent(1, en, "Запорожская область испытывает перебои с электроснабжением"), dropScript},
+		{"declared english, written in japanese", postEvent(1, en, "転職サービスの比較とおすすめ情報、今すぐチェックしてください。よろしく！"), dropScript},
+		{"english quoting some russian", postEvent(1, en, "Zelensky said the words слава Україні again at the summit today"), ""},
+		{"accents are latin", postEvent(1, en, "Café owners in Zürich and Kraków say prices doubled since last year"), ""},
 		{"short after trimming", postEvent(1, en, "   ok   "+strings.Repeat(" ", 40)), dropShort},
 		{"delete", `{"did":"d","time_us":1,"cursor":1,"kind":"commit","commit":{"operation":"delete","collection":"app.bsky.feed.post","rkey":"r"}}`, dropNotCreate},
 		{"identity event", `{"did":"d","time_us":1,"cursor":1,"kind":"identity","identity":{}}`, dropNotCreate},
@@ -76,7 +80,7 @@ func TestToPostFilter(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, drop, _ := toPost(decode(t, tc.event), "en", DefaultMinRunes)
+			_, drop, _ := toPost(decode(t, tc.event), "en", DefaultMinRunes, DefaultMinLatin)
 			if drop != tc.drop {
 				t.Errorf("drop = %q, want %q", drop, tc.drop)
 			}
@@ -110,7 +114,7 @@ func TestToPostFields(t *testing.T) {
 		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3abc",
 		"record":{"text":"  `+longText+`  ","createdAt":"2026-11-10T17:58:22.408Z","langs":["en"],
 		"reply":{"parent":{"uri":"at://did:plc:b/app.bsky.feed.post/3xyz"},"root":{"uri":"at://did:plc:b/app.bsky.feed.post/3xyz"}}}}}`)
-	p, drop, clamped := toPost(ev, "en", DefaultMinRunes)
+	p, drop, clamped := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin)
 	if drop != "" || clamped {
 		t.Fatalf("drop = %q, clamped = %v", drop, clamped)
 	}
@@ -433,7 +437,7 @@ func TestToPostLinkCard(t *testing.T) {
 			"uri":"https://newrepublic.com/post/218138/van-hollen-schumer-iran-israel",
 			"title":"What Would Democrats Look Like Under Van Hollen's Leadership?",
 			"description":"He probably won't win.","thumb":{"$type":"blob"}}}}}}`)
-	p, drop, _ := toPost(ev, "en", DefaultMinRunes)
+	p, drop, _ := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin)
 	if drop != "" {
 		t.Fatalf("dropped: %s", drop)
 	}
@@ -448,7 +452,7 @@ func TestToPostLinkCard(t *testing.T) {
 		t.Errorf("EmbedText: %q", got)
 	}
 
-	if _, drop, _ := toPost(decode(t, postEvent(1, []string{"en"}, "newrepublic.com/post/218138/...")), "en", DefaultMinRunes); drop != dropShort {
+	if _, drop, _ := toPost(decode(t, postEvent(1, []string{"en"}, "newrepublic.com/post/218138/...")), "en", DefaultMinRunes, DefaultMinLatin); drop != dropShort {
 		t.Errorf("bare link without a card: drop %q", drop)
 	}
 }
@@ -460,7 +464,7 @@ func TestToPostCardInRecordWithMedia(t *testing.T) {
 		"record":{"text":"`+longText+`","createdAt":"2026-11-19T01:39:46.183Z","langs":["en"],
 		"embed":{"$type":"app.bsky.embed.recordWithMedia","record":{"record":{"uri":"at://x"}},
 			"media":{"$type":"app.bsky.embed.external","external":{"uri":"https://example.com/a","title":"A","description":""}}}}}}`)
-	p, _, _ := toPost(ev, "en", DefaultMinRunes)
+	p, _, _ := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin)
 	if p.Card == nil || p.Card.URL != "https://example.com/a" || len(p.Links) != 0 {
 		t.Errorf("card %+v, links %v", p.Card, p.Links)
 	}
@@ -472,7 +476,7 @@ func TestToPostIgnoresGIFCard(t *testing.T) {
 		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3n2o",
 		"record":{"text":"","createdAt":"2026-11-19T01:39:46.183Z","langs":["en"],
 		"embed":{"$type":"app.bsky.embed.external","external":{"uri":"https://static.klipy.com/ii/4e7b","title":"Scooby Doo's Fred Humping Air Vent","description":""}}}}}`)
-	if _, drop, _ := toPost(ev, "en", DefaultMinRunes); drop != dropShort {
+	if _, drop, _ := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin); drop != dropShort {
 		t.Errorf("GIF-only post: drop %q", drop)
 	}
 	for _, u := range []string{"https://media.tenor.com/x.gif", "https://giphy.com/gifs/x", "https://static.klipy.com/ii/1"} {
@@ -482,5 +486,23 @@ func TestToPostIgnoresGIFCard(t *testing.T) {
 	}
 	if gifHost("https://notklipy.com/x") || gifHost("https://www.youtube.com/watch?v=1") {
 		t.Error("not a GIF host")
+	}
+}
+
+func TestLatinShare(t *testing.T) {
+	for _, c := range []struct {
+		text, title string
+		want        float64
+	}{
+		{"abc где", "", 0.5},
+		{"🔥🔥 123 !!", "", 1},
+		{"https://x.co", "", 1},
+		{"", "Новости", 0},
+		{"👀", "News today", 1},
+		{"", "", 1},
+	} {
+		if got := latinShare(c.text, c.title); got != c.want {
+			t.Errorf("latinShare(%q, %q) = %g, want %g", c.text, c.title, got, c.want)
+		}
 	}
 }

@@ -166,6 +166,7 @@ type Bsky struct {
 	FailoverAfter   int      `json:"failover_after"` // connections in a row delivering nothing before the next host
 	Lang            string   `json:"lang"`
 	MinRunes        int      `json:"min_runes"`
+	MinLatin        float64  `json:"min_latin"`
 	ReadTimeout     Duration `json:"read_timeout"`
 	FirstRetry      Duration `json:"first_retry"`
 	MaxRetry        Duration `json:"max_retry"`
@@ -358,6 +359,7 @@ func (b Bsky) Source() source.Bsky {
 		FailoverAfter: b.FailoverAfter,
 		Lang:          b.Lang,
 		MinRunes:      b.MinRunes,
+		MinLatin:      b.MinLatin,
 		ReadTimeout:   b.ReadTimeout.D(),
 		FirstRetry:    b.FirstRetry.D(),
 		MaxRetry:      b.MaxRetry.D(),
@@ -410,6 +412,7 @@ func Default() Config {
 			FailoverAfter:   source.DefaultFailoverAfter,
 			Lang:            source.DefaultLang,
 			MinRunes:        source.DefaultMinRunes,
+			MinLatin:        source.DefaultMinLatin,
 			ReadTimeout:     Duration(source.DefaultReadTimeout),
 			FirstRetry:      Duration(source.DefaultFirstRetry),
 			MaxRetry:        Duration(source.DefaultMaxRetry),
@@ -611,6 +614,9 @@ func (c Config) Validate() error {
 	}
 	if b.MinRunes < 1 {
 		bad("bsky.min_runes", "%d is below 1", b.MinRunes)
+	}
+	if b.MinLatin <= 0 || b.MinLatin > 1 {
+		bad("bsky.min_latin", "%g is not above 0 and at most 1", b.MinLatin)
 	}
 	for _, d := range []struct {
 		key string

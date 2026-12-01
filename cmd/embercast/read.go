@@ -18,13 +18,15 @@ import (
 )
 
 // readUsage is filled in with the config in effect, so the help shows the
-// values this run would use: lang, min_runes, the topic, checkpoint_every,
+// values this run would use: lang, min_runes, min_latin, the topic, checkpoint_every,
 // the cursor path, lost_warn, flush_timeout.
 const readUsage = `usage: embercast read bsky [flags]
 
 Reads Bluesky posts from Jetstream until Ctrl-C or SIGTERM, keeping posts
 declared as %q (-lang) of at least %d characters (bsky.min_runes), counting
-a link card's title. A post keeps its link card (url, title, description;
+a link card's title, and with at least %g of their letters Latin
+(bsky.min_latin): the declared language is the app's setting, and many
+posts declared English are written in Cyrillic, CJK, Arabic and others. A post keeps its link card (url, title, description;
 GIF-picker cards ignored) and the full URLs it links to.
 
 With -sink=kafka (the default), posts are published to the -out topic,
@@ -135,7 +137,7 @@ func readBsky(args []string, cfg config.Config) error {
 	dir := fs.String("dir", cfg.Bsky.Dir, "directory for -sink=file (bsky.dir)")
 	path := filepath.Join(cfg.Paths.RunDir, "bsky.cursor")
 	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes,
+		fmt.Fprintf(os.Stderr, readUsage, cfg.Bsky.Lang, cfg.Bsky.MinRunes, cfg.Bsky.MinLatin,
 			cfg.Bsky.CheckpointEvery, path, cfg.Bsky.LostWarn,
 			cfg.Bsky.URLs[0], cfg.Bsky.FailoverAfter,
 			cfg.Kafka.FlushTimeout, cfg.Log.TraceAutoOff)

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
@@ -45,6 +46,7 @@ var JetstreamURLs = []string{
 const (
 	DefaultLang         = "en"
 	DefaultMinRunes     = 32               // shorter posts rarely say what happened
+	DefaultMinLatin     = 0.5              // share of a post's letters that must be Latin
 	DefaultReadTimeout  = 30 * time.Second // silence this long means the connection is dead
 	DefaultFirstRetry   = time.Second
 	DefaultMaxRetry     = time.Minute
@@ -77,6 +79,7 @@ const (
 	dropNoLang    = "no lang"
 	dropOtherLang = "other language"
 	dropShort     = "too short"
+	dropScript    = "other script"
 )
 
 // Bsky reads Bluesky posts from Jetstream. Every zero field takes its
@@ -86,6 +89,7 @@ type Bsky struct {
 	FailoverAfter int           // connections in a row delivering nothing before moving to the next host
 	Lang          string        // the declared language to keep; "en" also keeps "en-US", "en-GB"
 	MinRunes      int           // shorter posts are dropped
+	MinLatin      float64       // share of letters that must be Latin, 0 to 1: a post declared English but written in Cyrillic, CJK, ... is dropped
 	ReadTimeout   time.Duration // silence this long means the connection is dead
 	FirstRetry    time.Duration // the first reconnect delay; it doubles up to MaxRetry
 	MaxRetry      time.Duration
@@ -107,6 +111,9 @@ func (b Bsky) withDefaults() Bsky {
 	}
 	if b.MinRunes == 0 {
 		b.MinRunes = DefaultMinRunes
+	}
+	if b.MinLatin == 0 {
+		b.MinLatin = DefaultMinLatin
 	}
 	if b.ReadTimeout == 0 {
 		b.ReadTimeout = DefaultReadTimeout
@@ -256,7 +263,7 @@ func readLoop(ctx context.Context, c *websocket.Conn, b *Bsky, u string, exact b
 		}
 
 		st.readOne(time.UnixMicro(ev.TimeUS))
-		p, reason, clamped := toPost(ev, b.Lang, b.MinRunes)
+		p, reason, clamped := toPost(ev, b.Lang, b.MinRunes, b.MinLatin)
 		if reason != "" {
 			st.drop(reason)
 			if elog.IsTrace() {
@@ -436,8 +443,10 @@ func (r *record) links() []string {
 // when the event is rejected, and clamped when createdAt was not trusted.
 // Posts shorter than minRunes are dropped, counting the link card's title:
 // a bare link to an article ("newrepublic.com/post/218138/...", 31 runes)
-// is a news share, and its card says what it is about.
-func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop string, clamped bool) {
+// is a news share, and its card says what it is about. Posts where less than
+// minLatin of the letters are Latin are dropped: the declared language is
+// the posting app's setting, and many posts declared English are not.
+func toPost(ev jetstreamEvent, lang string, minRunes int, minLatin float64) (p bus.Post, drop string, clamped bool) {
 	if ev.Kind != "commit" || ev.Commit == nil || ev.Commit.Operation != "create" || ev.Commit.Record == nil {
 		return bus.Post{}, dropNotCreate, false
 	}
@@ -456,6 +465,13 @@ func toPost(ev jetstreamEvent, lang string, minRunes int) (p bus.Post, drop stri
 	}
 	if n < minRunes {
 		return bus.Post{}, dropShort, false
+	}
+	title := ""
+	if card != nil {
+		title = card.Title
+	}
+	if latinShare(text, title) < minLatin {
+		return bus.Post{}, dropScript, false
 	}
 
 	at, clamped := eventTime(r.CreatedAt, ev.TimeUS)
@@ -487,6 +503,27 @@ func hasLang(langs []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// latinShare returns the share of text's letters that are Latin script (a-z
+// with any accents), or of title's when text has none (a bare link): 1 when
+// neither has a letter. Digits, punctuation and emoji are not letters.
+func latinShare(text, title string) float64 {
+	for _, s := range []string{text, title} {
+		letters, latin := 0, 0
+		for _, r := range s {
+			if unicode.IsLetter(r) {
+				letters++
+				if unicode.Is(unicode.Latin, r) {
+					latin++
+				}
+			}
+		}
+		if letters > 0 {
+			return float64(latin) / float64(letters)
+		}
+	}
+	return 1
 }
 
 // eventTime is the post's event time. createdAt is set by the client and is

@@ -58,6 +58,7 @@
     "failover_after": 3,
     "lang": "en",                  // declared language to keep; "en" also keeps en-US, en-GB
     "min_runes": 32,               // shorter posts rarely say what happened; a link card's title counts
+    "min_latin": 0.5,              // share of letters that must be Latin: drops posts declared English but written in Cyrillic, CJK, Arabic...
 
     "read_timeout": "30s",  // silence this long means the connection is dead
     "first_retry": "1s",    // first reconnect delay; doubles up to max_retry
