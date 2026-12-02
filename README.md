@@ -1,66 +1,68 @@
 # The Embercast
 
-> A live newspaper written by the internet. Every Bluesky post and every
-> Wikipedia edit, clustered, matched and ranked as stories break.
+> A live newspaper written by the internet.
 
 ![The Embercast front page](docs/images/front.png)
 
-Embercast reads the whole public Bluesky firehose — about 1.3 million
-English posts a day — and every English Wikipedia edit, and turns them into
-a front page of the stories people are talking about **right now**. No
-newsroom, no RSS feeds, no editors: a story makes the page because
-thousands of people suddenly start posting about the same thing, and it is
-**confirmed** when Wikipedia editors rush to the same article.
+Embercast follows public streams of what people are posting and editing,
+finds the subjects that suddenly draw attention, and lays them out as a
+front page. Stories are not chosen by editors or taken from news feeds.
+A story is selected when discussion of it rises sharply above its usual
+level.
 
-It runs on one Mac mini, on local models, at zero cost per call.
+It runs on one Mac mini with local models, with no API cost in normal
+operation.
 
-**[How it works](#how-it-works) · [What it caught](#what-it-caught) ·
-[Engineering](#engineering) · [Quick start](#quick-start) ·
+**[What it shows](#what-it-shows) · [How it works](#how-it-works) ·
+[Design](#design) · [Quick start](#quick-start) ·
 [Reference](docs/reference.md) · [Runbook](docs/runbook.md)**
 
 ---
 
-## Where there's smoke, there's fire
+## The name
 
-Social posts are fast but noisy: **smoke**. Wikipedia edits are slower but
-trustworthy: **fire**. Neither alone is enough.
-
-- A topic on Bluesky whose volume jumps far above its usual level is
-  **rising**: something is happening.
-- A Wikipedia article that suddenly draws many editors is a **spike**:
-  something happened that matters.
-- When both point at the same story, the event is **confirmed**, and the
-  page shows who saw it first, by how much, and what people are saying.
+Most topics never take off: a few posts appear and then stop. Some take
+off: within minutes hundreds of people are writing about the same thing.
+Embercast watches every one of these early signals, the embers, and
+publishes (casts) the ones that catch.
 
 ---
 
-## What it caught
+## What it shows
 
-Real stories from the week of November 24, 2026: when the Bluesky topic
-started rising, and when Wikipedia editors confirmed it (UTC).
+**Speed.** A story reaches the front page as soon as its volume starts
+rising, usually minutes after it begins trending.
 
-| Story | Rising on Bluesky | Confirmed by Wikipedia | Head start |
-|---|---|---|---|
-| U.S. Army to detonate 5 tons of lead azide in Iowa | Nov 25 03:19 | Nov 25 13:24 | 10 h |
-| Marc Márquez announces MotoGP retirement | Nov 27 10:03 | Nov 27 10:44 | 41 min |
-| Poundland collapse threatens 11,000 jobs | Nov 25 16:00 | Nov 25 16:39 | 39 min |
-| Thanksgiving storms leave millions without power | Nov 27 15:43 | Nov 27 16:13 | 30 min |
-| Macy's parade postponed to Saturday due to weather | Nov 25 20:54 | Nov 25 21:22 | 28 min |
-| New Zealand election leaves a hung parliament | Nov 27 01:19 | Nov 27 01:29 | 10 min |
-| Duran Duran guitarist Andy Taylor dies at 65 | Nov 25 21:30:07 | Nov 25 21:30:12 | 5 s |
+**How attention changes.** The page updates as stories rise, peak and
+fade. A story's position reflects how much it is being discussed now.
 
-Sometimes Wikipedia is first — Martha Firestone Ford's article was being
-edited ten minutes before Bluesky caught on — and the event records that
-too.
+**Past days.** Every day keeps its own front page, ranked the same way,
+so you can see what the internet was talking about yesterday or last week.
 
-Every story has its own page: what people are saying, the most shared
-links, the Wikipedia pages and edits, and the topics it is made of.
+![The front page of a past day](docs/images/day.png)
+
+**Story pages.** Every story has its own page: what people are saying,
+the most shared links, related Wikipedia pages and edits, and the topics
+it is made of.
 
 ![A story page](docs/images/story.png)
 
-And every past day has its own front page, ranked the same way:
+**The table.** A technical view of the same data: every event with its
+sources, volumes, first-seen times, and filters by kind and day.
 
-![The front page of a past day](docs/images/day.png)
+**Amplified topics.** Embercast can raise its sensitivity for chosen
+subjects, so that smaller stories in that area also rise. This edition
+boosts technology news. The **Tech** link shows those stories on their own.
+
+![The table, Tech view](docs/images/table.png)
+
+---
+
+## Sources
+
+Sources plug in as separate readers. This edition reads the Bluesky
+firehose (about 1.3 million English posts a day) and the English Wikipedia
+edit stream. More sources are being added.
 
 ---
 
@@ -72,73 +74,73 @@ And every past day has its own front page, ranked the same way:
  Wikipedia edits ───► read ─────────► watch for editor spikes ────┘
 ```
 
-1. **Read.** Two readers follow the Bluesky firehose (Jetstream) and the
-   Wikipedia edit stream, keep English posts with enough text, and publish
-   them to Kafka. Each resumes from a saved cursor: a restart loses nothing.
-2. **Embed.** Every post becomes a 768-number vector with
+1. **Read.** Each source has its own reader. This edition has two: one
+   follows the Bluesky firehose (Jetstream), the other the Wikipedia edit
+   stream. They keep English posts with enough text and publish them to
+   Kafka. Each resumes from a saved cursor after a restart.
+2. **Embed.** Every post becomes a 768-dimension vector with
    `nomic-embed-text`, running locally on Ollama.
 3. **Cluster.** A post joins the most similar open cluster above a cosine
    threshold, or starts a new one. Clusters live in a rolling one-hour
-   window; ones nobody joins expire.
+   window; clusters that receive no new posts expire.
 4. **Burst.** Each cluster's rate is compared with its own baseline. A
-   sharp jump — several times the usual, and a high z-score — makes it
+   sharp jump (several times the usual rate, and a high z-score) marks it
    **rising**, and a local LLM (`qwen3:8b`) gives it a title, summary, kind
    and category.
-5. **Match.** Rising clusters and Wikipedia spikes join into events by
-   meaning: a sighting joins the most similar open event or opens one. A
-   second kind of source confirms it. Events fade, close, and merge when
-   two turn out to be one story.
-6. **Publish.** The web server lays out the open events as a newspaper —
-   lead story, side stories, briefs by section — and offers a reload when
-   new stories break.
+5. **Match.** Sightings from different sources (rising clusters, Wikipedia
+   editor spikes) join into events by meaning: a sighting joins the most
+   similar open event or opens a new one. Events fade, close, and merge
+   when two turn out to be one story.
+6. **Publish.** The web server lays out the open events as a newspaper
+   (lead story, side stories, briefs by section) and offers a reload when
+   new stories appear.
 
 A **focus clusterer** runs the same steps over tech posts only, with its
-own keywords and looser limits, so smaller tech stories rise too; an
-organisation's announcement bots are folded into one cluster so they
-cannot take over.
+own keywords and looser limits, so smaller tech stories rise too. An
+organisation's announcement bots are folded into one cluster so they do
+not dominate it.
 
 ---
 
-## Engineering
+## Design
 
-**One machine, the whole firehose, zero per-call cost.** About 2,600
-Bluesky events a minute in, 1.3 million posts a day embedded, clustered and
-titled on one Mac mini (48 GB) with local models. The OpenAI chain it started
-with still runs alongside as a fallback.
+**Throughput.** About 2,600 Bluesky events a minute in, with peaks of up
+to seven times that; 1.3 million posts a day embedded, clustered and
+titled on one Mac mini (M4 Pro, 48 GB unified memory) with local models.
+The original OpenAI chain still runs alongside, for backup and evaluation.
 
-**Tuned on data, not guessed.** Embedding models were scored on a
-golden set built from the archive (story separation, nearest neighbours, speed)
-before the switch from OpenAI to local `nomic-embed-text`; cosine cutoffs
-were mapped between the two models at the same wrong-join rate; and an
-`eval` command compares two cluster chains on the same posts — hit rate and
-lead time. Focus limits were chosen by replaying a day of posts through ten
+**Model selection and tuning.** Embedding models were scored on a golden
+set built from the archive (story separation, nearest neighbours, speed)
+before the switch from OpenAI to local `nomic-embed-text`. Cosine cutoffs
+were mapped between the two models at the same wrong-join rate. The `eval`
+command compares two cluster chains on the same posts by hit rate and lead
+time. Focus limits were chosen by replaying a day of posts through ten
 variants.
 
-**Restarts lose nothing.** Readers resume from cursors within the
-sources' replay windows (Jetstream ~38 h, Wikipedia ~7 days). Stateful
-workers rebuild their memory by replaying the last hours of Kafka and
-publish nothing until they have caught up. Workers that rebuild anyway read
-by time, with no consumer group, so a Kafka restart cannot leave them with
+**Recovery.** Readers resume from cursors within the sources' replay
+windows (Jetstream about 38 h, Wikipedia about 7 days). Stateful workers
+rebuild their memory by replaying the last hours of Kafka and publish
+nothing until they have caught up. Workers that rebuild anyway read by
+time, with no consumer group, so a Kafka restart cannot leave them with
 stale offsets.
 
-**Survives bad upstream data.** Posts declared English but written in
-another script are dropped. When a Jetstream host fell 7 to 12 hours
-behind and served day-old posts as new, the reader learned to spot it — two
-hundred stale posts in a row — and move to a healthy host on its own.
+**Input validation.** Posts declared English but written in another script
+are dropped. A Jetstream host once fell 7 to 12 hours behind and served
+day-old posts as new; the reader now detects this (200 consecutive stale
+posts) and switches to another host.
 
-**Small processes, one binary.** Readers, embedder, clusterers, Wikipedia
-watcher, matcher, archivers and the web server each run as their own
-process with their own log and metrics, connected by Kafka topics. Every
-process states its env, config, topics and group on its command line;
-nothing is assumed.
+**Process layout.** Readers, embedder, clusterers, Wikipedia watcher,
+matcher, archivers and the web server each run as a separate process with
+its own log and metrics, connected by Kafka topics. Every process takes
+its env, config, topics and group on the command line, with no implicit
+defaults.
 
-**Observable from day one.** JSON logs with a stats line per minute,
-Prometheus metrics from every process, Grafana dashboards, macOS
-notifications for errors and stalls, and USD cost on every LLM and
-embedding call. Every post, edit and LLM call is archived as Parquet and
-queryable with DuckDB.
+**Observability.** JSON logs with a stats line per minute, Prometheus
+metrics from every process, Grafana dashboards, macOS notifications for
+errors and stalls, and USD cost on every LLM and embedding call. Every
+post, edit and LLM call is archived as Parquet and queryable with DuckDB.
 
-**Detects, doesn't predict.** No forecasting, no training, no paid or
+**Scope.** Detection only: no forecasting, no model training, no paid or
 restricted sources.
 
 | | |

@@ -214,8 +214,6 @@ listener for the internet, published by Tailscale Funnel:
   is a label, not a login: anyone with the token can use any name.
 - The request log shows the key as `key=hidden`.
 
-Setup in the [runbook](runbook.md#remote-access).
-
 ---
 
 ## Observability
