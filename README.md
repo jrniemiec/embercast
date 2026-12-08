@@ -10,8 +10,12 @@ front page. Stories are not chosen by editors or taken from news feeds.
 A story is selected when discussion of it rises sharply above its usual
 level.
 
-It runs on one Mac mini with local models, with no API cost in normal
-operation.
+Local models (Ollama) embed over 1.3M posts a day on one machine, then
+summarize and classify the topics they form, with OpenAI kept as a
+fallback. Clustering and burst detection surface emerging stories within
+minutes.
+
+![The Live events dashboard in Grafana](docs/images/grafana.png)
 
 **[What it shows](#what-it-shows) · [How it works](#how-it-works) ·
 [Design](#design) · [Quick start](#quick-start) ·
@@ -61,7 +65,7 @@ boosts technology news. The **Tech** link shows those stories on their own.
 ## Sources
 
 Sources plug in as separate readers. This edition reads the Bluesky
-firehose (about 1.3 million English posts a day) and the English Wikipedia
+firehose (over 1.3 million English posts a day) and the English Wikipedia
 edit stream. More sources are being added.
 
 ---
@@ -105,7 +109,7 @@ not dominate it.
 ## Design
 
 **Throughput.** About 2,600 Bluesky events a minute in, with peaks of up
-to seven times that; 1.3 million posts a day embedded, clustered and
+to seven times that; over 1.3 million posts a day embedded, clustered and
 titled on one Mac mini (M4 Pro, 48 GB unified memory) with local models.
 The original OpenAI chain still runs alongside, for backup and evaluation.
 
