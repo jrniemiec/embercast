@@ -1,41 +1,83 @@
 package web
 
 import (
-	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 )
 
-// The public listener serves the pages to the internet (through Tailscale
-// Funnel) behind a shared token: a link with ?key=<token> sets a cookie,
-// good for PublicCookie, and redirects to the same URL without the key;
-// every later request carries the cookie. Anything else gets a plain 404,
-// so a scanner finds nothing. It has no /metrics or /debug/level, and the
-// table shows no Grafana link.
+// The public listener serves the pages to the internet (through Cloudflare
+// or Tailscale Funnel) to invited browsers only. It has no /metrics or
+// /debug/level, and the table shows no Grafana link.
 //
-// A link may also carry &user=<name>: a label the visitor gives themselves,
-// kept in a second cookie and logged with every request, so the log tells
-// visitors apart. It is not checked: anyone with the token can use any name.
+// A browser is let in by one cookie, the visitor cookie:
+// <NoticeVersion>.<random ID>.<signature>.<user>, signed with PublicToken,
+// good for PublicCookie. Continue on the welcome notice (POST /notice) sets
+// it. The notice, over the blurred page, is shown to a browser that brings
+// an invitation instead: an invite link (/invite/<InviteCode>), an old key
+// link (?key=<PublicToken>), or the cookies an old key link set before the
+// visitor cookie existed (embercast_token, embercast_user), which Continue
+// removes. Anything else gets 404: the invite-only page for a page, plain
+// for the rest, so a scanner finds nothing. Static files are served to
+// anyone: the notice's page needs them, and they hold no data.
+//
+// A key link may carry &user=<name>: a label the visitor gives themselves,
+// kept in the visitor cookie and logged with every request with the visitor
+// ID, so the log tells visitors apart. It is not checked.
+//
+// A new PublicToken signs everyone out and ends old key links; a new
+// InviteCode ends old invite links only; a new NoticeVersion makes every
+// visitor cookie fail, so everyone needs their link again. Every public
+// response tells search engines not to index or follow it.
 const (
-	keyParam    = "key"
-	tokenCookie = "embercast_token"
-	userParam   = "user"
-	userCookie  = "embercast_user"
-	anonymous   = "anonymous" // the user of a link without &user=
-	maxUserLen  = 32
+	keyParam      = "key"
+	userParam     = "user"
+	invitePath    = "/invite/"
+	visitorCookie = "embercast_visitor"
+	tokenCookie   = "embercast_token" // an old key link's: a pass to the notice, removed by Continue
+	userCookie    = "embercast_user"  // an old key link's name, likewise
+	anonymous     = "anonymous"       // the user of a link without &user=
+	maxUserLen    = 32
+	visitorBytes  = 8  // random bytes in a visitor ID: 16 hex characters
+	sigBytes      = 16 // bytes of the signature kept in the cookie: 32 hex characters
+	robots        = "noindex, nofollow"
+
+	// The notice form's fields: the page to go back to, and the invitation.
+	formNext, formKey, formInvite, formUser = "next", "key", "invite", "user"
+
 	// MinTokenLen is the shortest public token accepted: openssl rand -hex 24
 	// gives 48.
 	MinTokenLen = 32
+	// inviteAlphabet is the characters of an invite code: no 0/O, no 1/I.
+	inviteAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 )
 
 // visit is one request on the public listener. logRequests puts it in the
-// request's context; gate fills in the user once the token checks out.
+// request's context; gate fills it in.
 type visit struct {
-	user string // empty: refused
+	user    string // empty: refused, or a static file without a cookie
+	visitor string // the visitor ID from a valid visitor cookie; empty: none
+	pass    *pass  // the invitation a browser without that cookie brought; nil: none
+	next    string // where the notice's Continue goes: the page without key and user
+}
+
+// pass is an invitation, carried by the notice form to POST /notice.
+type pass struct {
+	Key, Invite string // one of them: the token from a key link, or the invite code; both empty: the old cookie
+	User        string
+}
+
+// noticeView is the notice form: where Continue goes and the invitation.
+type noticeView struct {
+	Next string
+	pass
 }
 
 type visitKey struct{}
@@ -57,6 +99,25 @@ func userOf(r *http.Request) string {
 	return ""
 }
 
+// visitorOf is r's visitor ID; empty on the private listener and before
+// the notice is accepted.
+func visitorOf(r *http.Request) string {
+	if v := visitOf(r); v != nil {
+		return v.visitor
+	}
+	return ""
+}
+
+// noticeFor is the notice form for r: when r is public and came with an
+// invitation instead of a visitor cookie; nil: no notice.
+func noticeFor(r *http.Request) *noticeView {
+	v := visitOf(r)
+	if v == nil || v.pass == nil {
+		return nil
+	}
+	return &noticeView{Next: v.next, pass: *v.pass}
+}
+
 // cleanUser returns name if it is 1 to maxUserLen letters, digits, '.',
 // '_' or '-', and anonymous otherwise: it goes into a cookie and the log.
 func cleanUser(name string) string {
@@ -72,9 +133,26 @@ func cleanUser(name string) string {
 	return name
 }
 
-// cookieValue is what the cookie holds: a hash of the token, so the token
-// itself is never stored in a browser. A new token makes old cookies fail.
-func cookieValue(token string) string {
+// ValidInviteCode reports whether code has the form XXXX-XXXX-XXXX, each X
+// from inviteAlphabet.
+func ValidInviteCode(code string) bool {
+	if len(code) != 14 {
+		return false
+	}
+	for i, c := range code {
+		if i == 4 || i == 9 {
+			if c != '-' {
+				return false
+			}
+		} else if !strings.ContainsRune(inviteAlphabet, c) {
+			return false
+		}
+	}
+	return true
+}
+
+// tokenCookieValue is what an old key link's cookie held: a hash of the token.
+func tokenCookieValue(token string) string {
 	sum := sha256.Sum256([]byte("embercast web " + token))
 	return hex.EncodeToString(sum[:])
 }
@@ -84,46 +162,93 @@ func same(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// gate lets a request through to next only with the token: as ?key=, which
-// sets the cookies and redirects without key and user, or as the cookie. A
-// key without user keeps the name the browser has, or sets anonymous.
+// gate lets a request in with a valid visitor cookie; with an invitation, a
+// page shows the notice; anything else is refused. Static files pass.
 func (s *Server) gate(next http.Handler) http.Handler {
-	want := cookieValue(s.cfg.PublicToken)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Robots-Tag", robots)
 		v := visitOf(r)
 		if v == nil { // not under logRequests, as in some tests
 			v = &visit{}
 			r = r.WithContext(context.WithValue(r.Context(), visitKey{}, v))
 		}
+		if id, user, ok := s.cookieVisitor(r); ok {
+			v.visitor, v.user = id, user
+			next.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/static/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p := s.passOf(r)
+		if p == nil {
+			s.refuse(w, r)
+			return
+		}
+		v.pass, v.user = p, p.User
 		q := r.URL.Query()
-		if key, ok := q[keyParam]; ok {
-			if len(key) != 1 || !same(key[0], s.cfg.PublicToken) {
-				http.NotFound(w, r)
-				return
-			}
-			s.setCookie(w, tokenCookie, want)
-			v.user = cookieUser(r)
-			if q.Has(userParam) || v.user == "" {
-				v.user = cleanUser(q.Get(userParam))
-				s.setCookie(w, userCookie, v.user)
-			}
-			q.Del(keyParam)
-			q.Del(userParam)
-			to := url.URL{Path: r.URL.Path, RawQuery: q.Encode()}
-			http.Redirect(w, r, to.String(), http.StatusSeeOther)
-			return
+		q.Del(keyParam)
+		q.Del(userParam)
+		v.next = (&url.URL{Path: r.URL.Path, RawQuery: q.Encode()}).RequestURI()
+		if strings.HasPrefix(r.URL.Path, invitePath) { // the front page, under the notice
+			v.next = "/front"
+			r = r.Clone(r.Context())
+			r.URL.Path, r.URL.RawPath = "/front", ""
 		}
-		if c, err := r.Cookie(tokenCookie); err != nil || !same(c.Value, want) {
-			http.NotFound(w, r)
-			return
-		}
-		v.user = cmp.Or(cookieUser(r), anonymous)
 		next.ServeHTTP(w, r)
 	})
 }
 
-// cookieUser is the name in r's user cookie, cleaned; empty without one.
-func cookieUser(r *http.Request) string {
+// passOf is the invitation r brings; nil: none, or a wrong one. A key link
+// must carry the right key; then an invite link, the notice form's fields
+// (POST /notice), or an old key link's cookie.
+func (s *Server) passOf(r *http.Request) *pass {
+	q := r.URL.Query()
+	if key, ok := q[keyParam]; ok {
+		if len(key) != 1 || !same(key[0], s.cfg.PublicToken) {
+			return nil
+		}
+		user := oldUser(r)
+		if q.Has(userParam) || user == "" {
+			user = cleanUser(q.Get(userParam))
+		}
+		return &pass{Key: key[0], User: user}
+	}
+	if code, ok := strings.CutPrefix(r.URL.Path, invitePath); ok {
+		if !s.inviteOK(code) {
+			return nil
+		}
+		return &pass{Invite: s.cfg.InviteCode, User: cleanUserOr(oldUser(r))}
+	}
+	if r.Method == http.MethodPost && r.URL.Path == "/notice" {
+		user := cleanUser(r.PostFormValue(formUser))
+		if key := r.PostFormValue(formKey); key != "" && same(key, s.cfg.PublicToken) {
+			return &pass{Key: key, User: user}
+		}
+		if code := r.PostFormValue(formInvite); code != "" && s.inviteOK(code) {
+			return &pass{Invite: s.cfg.InviteCode, User: user}
+		}
+	}
+	if c, err := r.Cookie(tokenCookie); err == nil && same(c.Value, tokenCookieValue(s.cfg.PublicToken)) {
+		user := cleanUserOr(oldUser(r))
+		if r.Method == http.MethodPost && r.PostFormValue(formUser) != "" {
+			user = cleanUser(r.PostFormValue(formUser))
+		}
+		return &pass{User: user}
+	}
+	return nil
+}
+
+// inviteOK reports whether code is the invite code, in either case; never
+// with no invite code configured.
+func (s *Server) inviteOK(code string) bool {
+	return s.cfg.InviteCode != "" && same(strings.ToUpper(code), s.cfg.InviteCode)
+}
+
+// oldUser is the name in an old key link's user cookie, cleaned; empty
+// without one.
+func oldUser(r *http.Request) string {
 	c, err := r.Cookie(userCookie)
 	if err != nil || c.Value == "" {
 		return ""
@@ -131,18 +256,123 @@ func cookieUser(r *http.Request) string {
 	return cleanUser(c.Value)
 }
 
-// setCookie sets one of the public listener's cookies for PublicCookie.
-func (s *Server) setCookie(w http.ResponseWriter, name, value string) {
-	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/",
-		MaxAge: int(s.cfg.PublicCookie.Seconds()), HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+// cleanUserOr is name, or anonymous when empty.
+func cleanUserOr(name string) string {
+	if name == "" {
+		return anonymous
+	}
+	return name
 }
 
-// logURL is the request URL for the log, with the key's value hidden.
+// refuse answers a request without an invitation with 404: for a page the
+// invite-only page; for anything else a plain 404, so a scanner learns
+// nothing.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet || !(isPage(r.URL.Path) || strings.HasPrefix(r.URL.Path, invitePath)) {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := s.render("invite", nil)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	w.Write(b)
+}
+
+// isPage reports whether path is one of the pages: the front page, the
+// table, a story; not its parts, static files or the update stream.
+func isPage(path string) bool {
+	switch path {
+	case "/", "/front", "/table":
+		return true
+	}
+	id, ok := strings.CutPrefix(path, "/front/")
+	return ok && id != "" && id != "edition" && !strings.Contains(id, "/")
+}
+
+// signature signs a visitor cookie's version, ID and user with the token.
+func (s *Server) signature(version, id, user string) string {
+	m := hmac.New(sha256.New, []byte(s.cfg.PublicToken))
+	m.Write([]byte("embercast visitor " + version + "." + id + "." + user))
+	return hex.EncodeToString(m.Sum(nil)[:sigBytes])
+}
+
+// cookieVisitor is the visitor ID and user in r's visitor cookie; false
+// without one, or when it is malformed, of another NoticeVersion, or its
+// signature does not match.
+func (s *Server) cookieVisitor(r *http.Request) (id, user string, ok bool) {
+	c, err := r.Cookie(visitorCookie)
+	if err != nil {
+		return "", "", false
+	}
+	parts := strings.SplitN(c.Value, ".", 4)
+	if len(parts) != 4 || parts[0] != strconv.Itoa(s.cfg.NoticeVersion) || len(parts[1]) != 2*visitorBytes {
+		return "", "", false
+	}
+	if _, err := hex.DecodeString(parts[1]); err != nil || cleanUser(parts[3]) != parts[3] {
+		return "", "", false
+	}
+	if !hmac.Equal([]byte(parts[2]), []byte(s.signature(parts[0], parts[1], parts[3]))) {
+		return "", "", false
+	}
+	return parts[1], parts[3], true
+}
+
+// newVisitor sets a visitor cookie for user with a new random ID, removes an
+// old key link's cookies, and returns the ID.
+func (s *Server) newVisitor(w http.ResponseWriter, user string) string {
+	b := make([]byte, visitorBytes)
+	rand.Read(b) // never fails
+	id := hex.EncodeToString(b)
+	ver := strconv.Itoa(s.cfg.NoticeVersion)
+	s.setCookie(w, visitorCookie, ver+"."+id+"."+s.signature(ver, id, user)+"."+user, int(s.cfg.PublicCookie.Seconds()))
+	s.setCookie(w, tokenCookie, "", -1)
+	s.setCookie(w, userCookie, "", -1)
+	return id
+}
+
+// notice accepts the welcome notice: it sets the visitor cookie, unless the
+// browser has one, then sends the browser back to the form's next page, a
+// path on this site; without next (notice.js's request) it answers 204.
+func (s *Server) notice(w http.ResponseWriter, r *http.Request) {
+	if v := visitOf(r); v != nil && v.visitor == "" {
+		v.visitor = s.newVisitor(w, v.user)
+		v.pass = nil
+	}
+	next := r.PostFormValue(formNext)
+	if next == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.Contains(next, `\`) {
+		next = "/"
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+// setCookie sets one of the public listener's cookies; maxAge -1 removes it.
+func (s *Server) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/",
+		MaxAge: maxAge, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+}
+
+// logURL is the request URL for the log, with the key's value and the
+// invite code hidden.
 func logURL(u *url.URL) string {
+	path := u.Path
+	if strings.HasPrefix(path, invitePath) {
+		path = invitePath + "hidden"
+	}
 	q := u.Query()
 	if !q.Has(keyParam) {
+		if path != u.Path {
+			return (&url.URL{Path: path, RawQuery: u.RawQuery}).RequestURI()
+		}
 		return u.RequestURI()
 	}
 	q.Set(keyParam, "hidden")
-	return (&url.URL{Path: u.Path, RawQuery: q.Encode()}).RequestURI()
+	return (&url.URL{Path: path, RawQuery: q.Encode()}).RequestURI()
 }

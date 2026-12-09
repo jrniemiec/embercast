@@ -1,0 +1,12 @@
+{{define "notice"}}<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@800&family=Source+Serif+4:wght@400&family=Inter:wght@600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/notice.css">
+<div id="gate" role="dialog" aria-modal="true" aria-labelledby="gate-h">
+<form class="box" method="post" action="/notice">
+<h2 id="gate-h">Welcome to embercast</h2>
+<p>The stories on embercast are assembled automatically from public data streams, without a human editor. Quotes are shown as their authors wrote them. Automated filters remove explicit content, but some may occasionally slip through.</p>
+<p>Click Continue to accept and enjoy embercast!</p>
+<input type="hidden" name="next" value="{{.Next}}">{{with .Key}}<input type="hidden" name="key" value="{{.}}">{{end}}{{with .Invite}}<input type="hidden" name="invite" value="{{.}}">{{end}}<input type="hidden" name="user" value="{{.User}}">
+<div class="btns"><a href="https://www.google.com">Leave</a><button type="submit">Continue</button></div>
+</form>
+</div>
+<script src="/static/notice.js"></script>{{end}}

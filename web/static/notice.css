@@ -1,0 +1,22 @@
+/* The welcome notice over a blurred page (templates/notice.html). Its own
+   colours and fonts: it sits on both the front page and the table. */
+#gate{--paper:#f5f0e6;--ink:#1b1916;--ink2:#3d3833;--muted:#736a5f;--rule:#cfc5b4}
+@media(prefers-color-scheme:dark){#gate{--paper:#16140f;--ink:#ece5d6;--ink2:#cfc6b5;--muted:#968c7f;--rule:#3a342a}}
+body:has(#gate){overflow:hidden}
+body:has(#gate) .wrap{filter:blur(4px);user-select:none}
+#gate{position:fixed;inset:0;z-index:100;display:grid;place-items:center;background:color-mix(in srgb,var(--paper) 15%,transparent)}
+#gate .box{max-width:480px;margin:16px;background:var(--paper);color:var(--ink);border:1px solid var(--ink);border-top-width:4px;padding:20px 26px 24px;box-shadow:0 12px 48px rgba(0,0,0,.28)}
+#gate h2{font:800 26px/1.1 "Playfair Display",Georgia,serif;margin:0 0 10px;text-transform:none}
+#gate p{font:17px/1.5 "Source Serif 4",Georgia,serif;color:var(--ink);margin:0 0 12px}
+#gate p:last-of-type{margin-bottom:20px}
+#gate .btns{display:flex;gap:12px;align-items:center;justify-content:center}
+#gate button,#gate .btns a{font:600 14px Inter,system-ui,sans-serif;padding:10px 22px;border-radius:3px;cursor:pointer;text-decoration:none}
+#gate button{background:var(--ink);color:var(--paper);border:1px solid var(--ink)}
+#gate .btns a{border:1px solid var(--rule);color:var(--ink2)}
+#gate .btns a:hover{border-color:var(--muted)}
+#gate :focus-visible{outline:2px solid #b3261e;outline-offset:2px}
+/* The invite-only page (templates/invite.html): the same box on plain paper. */
+body.invite{margin:0;background:#f5f0e6}
+@media(prefers-color-scheme:dark){body.invite{background:#16140f}}
+body.invite #gate{background:none}
+body.invite #gate p:last-of-type{margin-bottom:0}

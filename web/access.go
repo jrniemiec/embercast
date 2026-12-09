@@ -13,7 +13,8 @@ import (
 
 // logRequests logs one line per request once it is served: what was asked,
 // by whom, and how it went, and whether the public listener served it; there
-// also the name the visitor gave (empty when refused).
+// also the name the visitor gave (empty when refused) and the visitor ID
+// (empty before the notice is accepted).
 // Prometheus scrapes are counted but not logged.
 func (s *Server) logRequests(next http.Handler, public bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,7 @@ func (s *Server) logRequests(next http.Handler, public bool) http.Handler {
 			elog.Method, r.Method, elog.URL, logURL(r.URL),
 			elog.Status, rw.status, elog.Bytes, rw.bytes,
 			elog.Took, time.Since(start).Round(time.Millisecond).String(),
-			elog.Remote, clientIP(r, public), elog.Public, public, elog.User, userOf(r),
+			elog.Remote, clientIP(r, public), elog.Public, public, elog.User, userOf(r), elog.Visitor, visitorOf(r),
 			elog.UserAgent, r.UserAgent(), elog.Referer, r.Referer())
 	})
 }

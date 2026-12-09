@@ -293,13 +293,27 @@
     // --bg 8081), with the pages only: no /metrics, no Grafana link. Keep it
     // on 127.0.0.1 so Funnel is the only way in; empty: none.
     "public_addr": "",
-    // The key a public link carries (https://<host>/?key=<token>); it sets a
-    // cookie and the key leaves the URL. Anything else gets a 404. At least
-    // 32 characters: openssl rand -hex 24. A new token signs everyone out.
+    // Signs the visitor cookies, and is the key of the old links
+    // (https://<host>/?key=<token>), which still lead to the welcome notice.
+    // At least 32 characters: openssl rand -hex 24. A new token signs
+    // everyone out and ends the old links.
     "public_token": "",
-    // How long the cookie a public link sets lets a browser in. Counted
-    // from the visit with ?key=; opening the link again starts it anew.
-    "public_cookie": "720h0m0s",
+    // How long the visitor cookie lets a browser in, from Continue on the
+    // welcome notice.
+    "public_cookie": "8760h0m0s",
+    // The welcome notice's version. A browser with an invitation (invite
+    // link, old key link) sees the notice over the blurred page; Continue
+    // sets the visitor cookie (<version>.<random ID>.<signature>.<user>),
+    // which lets it in. A cookie of another version is ignored: raise this
+    // and restart web to show everyone the notice again; they need their
+    // link again (local/embercast-revoke-cookies.md).
+    "notice_version": 1,
+    // The invite link's code: https://<host>/invite/<code> leads to the
+    // welcome notice. XXXX-XXXX-XXXX from A-Z and 2-9 without O and I; make
+    // one with
+    //   LC_ALL=C tr -dc ABCDEFGHJKLMNPQRSTUVWXYZ23456789 </dev/urandom | head -c 12 | sed -E 's/(....)(....)(....)/\1-\2-\3/'
+    // A new code ends the old invite links only. Empty: no invite link.
+    "invite_code": "",
   },
 
   // Each long-running process serves /metrics (OpenMetrics) and /debug/level

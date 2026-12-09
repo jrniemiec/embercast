@@ -450,6 +450,7 @@ func weatherWord(ratio float64) string {
 
 // frontView is the whole front page.
 type frontView struct {
+	Notice      *noticeView // the welcome notice's form; nil: no notice
 	Date, Clock string
 	Day         string // a day page's date, YYYY-MM-DD; "" on the live page
 	Prev, Next  string // links to the day before and after; "" when none
@@ -541,7 +542,8 @@ func (l *Live) edition(lay frontLayout, story func(it frontItem, w, h float64) f
 // storyView is a story's own page.
 type storyView struct {
 	frontStory
-	Gone       bool // not held any more: closed, or merged into another
+	Notice     *noticeView // the welcome notice's form; nil: no notice
+	Gone       bool        // not held any more: closed, or merged into another
 	Mixed      bool
 	Prev, Next string // IDs; "" at the ends
 	Chart      bool   // something to draw
@@ -725,13 +727,17 @@ func (l *Live) story(id string, now time.Time) (storyView, bool) {
 func (s *Server) front(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	if day, ok := pastDay(r.URL.Query().Get("day"), now); ok {
-		s.write(w, "front", s.live.frontDay(day, now))
+		v := s.live.frontDay(day, now)
+		v.Notice = noticeFor(r)
+		s.write(w, "front", v)
 		return
 	}
 	s.mu.Lock()
 	st := s.strip
 	s.mu.Unlock()
-	s.write(w, "front", s.live.front(st, now))
+	v := s.live.front(st, now)
+	v.Notice = noticeFor(r)
+	s.write(w, "front", v)
 }
 
 // pastDay parses q, YYYY-MM-DD, as a local day before now's; false when q is
@@ -757,8 +763,9 @@ func (s *Server) frontEdition(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) story(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.live.story(r.PathValue("id"), time.Now())
+	v.Notice = noticeFor(r)
 	if !ok {
-		v = storyView{frontStory: frontStory{Title: "This story has ended"}, Gone: true}
+		v = storyView{frontStory: frontStory{Title: "This story has ended"}, Gone: true, Notice: noticeFor(r)}
 		b, err := s.render("story", v)
 		if err != nil {
 			http.Error(w, "no such story", http.StatusNotFound)

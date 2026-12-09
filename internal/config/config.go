@@ -94,18 +94,21 @@ func (m Match) Config(e Event) match.Config {
 
 // Web configures embercast web, the Today page.
 type Web struct {
-	Addr         string   `json:"addr"`          // where the page is served
-	SeriesWindow Duration `json:"series_window"` // how far back the sparklines go; read again at every start
-	StripEvery   Duration `json:"strip_every"`   // how often the top strip and panels are pushed to open pages
-	PublicAddr   string   `json:"public_addr"`   // a second listener for the internet (Tailscale Funnel), behind public_token; empty: none
-	PublicToken  string   `json:"public_token"`  // the key a public link carries (?key=); at least 32 characters
-	PublicCookie Duration `json:"public_cookie"` // how long the cookie a public link sets lets a browser in
+	Addr          string   `json:"addr"`           // where the page is served
+	SeriesWindow  Duration `json:"series_window"`  // how far back the sparklines go; read again at every start
+	StripEvery    Duration `json:"strip_every"`    // how often the top strip and panels are pushed to open pages
+	PublicAddr    string   `json:"public_addr"`    // a second listener for the internet (Tailscale Funnel), behind public_token; empty: none
+	PublicToken   string   `json:"public_token"`   // signs visitor cookies; an old key link carries it (?key=); at least 32 characters
+	PublicCookie  Duration `json:"public_cookie"`  // how long a visitor cookie lets a browser in
+	NoticeVersion int      `json:"notice_version"` // the welcome notice's version; raising it shows everyone the notice again
+	InviteCode    string   `json:"invite_code"`    // the invite link's code (/invite/<code>), XXXX-XXXX-XXXX; empty: no invite link
 }
 
 // Config returns the web settings w describes.
 func (w Web) Config() web.Config {
 	return web.Config{Addr: w.Addr, SeriesWindow: w.SeriesWindow.D(), StripEvery: w.StripEvery.D(),
-		PublicAddr: w.PublicAddr, PublicToken: w.PublicToken, PublicCookie: w.PublicCookie.D()}
+		PublicAddr: w.PublicAddr, PublicToken: w.PublicToken, PublicCookie: w.PublicCookie.D(),
+		NoticeVersion: w.NoticeVersion, InviteCode: w.InviteCode}
 }
 
 // Metrics configures each process's /metrics port.
@@ -512,10 +515,11 @@ func Default() Config {
 			SummaryMinSightings: match.DefaultSummaryMinSightings, SummaryAfter: match.DefaultSummaryAfter,
 			SummaryEvery: Duration(match.DefaultSummaryEvery)},
 		Web: Web{
-			Addr:         web.DefaultAddr,
-			SeriesWindow: Duration(web.DefaultSeriesWindow),
-			StripEvery:   Duration(web.DefaultStripEvery),
-			PublicCookie: Duration(web.DefaultPublicCookie),
+			Addr:          web.DefaultAddr,
+			SeriesWindow:  Duration(web.DefaultSeriesWindow),
+			StripEvery:    Duration(web.DefaultStripEvery),
+			PublicCookie:  Duration(web.DefaultPublicCookie),
+			NoticeVersion: web.DefaultNoticeVersion,
 		},
 		Metrics: Metrics{Ports: map[string]int{
 			"read bsky": 9101, "read wiki": 9102,

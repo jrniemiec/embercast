@@ -25,5 +25,6 @@
 <li><b><a href="/front/{{.ID}}">{{.Title}}</a></b><div class="row">{{if .Day}}<div class="meta">{{.Since}}{{with .Voices}} · {{.}} voices{{end}}{{with .Editors}} · {{.}} editors{{end}}</div>{{else}}<div class="fig">{{.Spark}}</div><div class="meta">{{.Since}}{{if .Quiet}} · quiet now{{else}}{{with .Burst}} · <b>{{.}}</b>{{end}}{{with .Posts}} · {{.}} posts/h{{end}}{{with .Edits}} · {{.}} edits/h{{end}}{{end}}</div>{{end}}</div></li>{{end}}
 </ul></section>{{end}}</div>
 </div>
+{{with .Notice}}{{template "notice" .}}{{end}}
 </body>
 </html>{{end}}

@@ -25,11 +25,12 @@ import (
 
 // Defaults for Config.
 const (
-	DefaultAddr         = ":8080"
-	DefaultSeriesWindow = 6 * time.Hour
-	DefaultStripEvery   = 5 * time.Second
-	DefaultGrafana      = "http://mini.local:3000/d/embercast-pipeline" // the Pipeline health dashboard
-	DefaultPublicCookie = 30 * 24 * time.Hour                           // how long a public link lets a browser in
+	DefaultAddr          = ":8080"
+	DefaultSeriesWindow  = 6 * time.Hour
+	DefaultStripEvery    = 5 * time.Second
+	DefaultGrafana       = "http://mini.local:3000/d/embercast-pipeline" // the Pipeline health dashboard
+	DefaultPublicCookie  = 365 * 24 * time.Hour                          // how long a visitor cookie lets a browser in
+	DefaultNoticeVersion = 1
 )
 
 // techFocus is the focus area the nav's Tech link filters the table on.
@@ -50,8 +51,12 @@ type Config struct {
 	StripEvery   time.Duration // how often the strip and panels are pushed
 	Grafana      string        // dashboard the table links to; empty: no link
 	PublicAddr   string        // a second listener for the internet, behind PublicToken; empty: none
-	PublicToken  string        // the key a public link carries
-	PublicCookie time.Duration // how long the cookie a public link sets lasts
+	PublicToken  string        // signs visitor cookies; an old key link carries it (?key=)
+	PublicCookie time.Duration // how long a visitor cookie lets a browser in
+	InviteCode   string        // the code of the invite link (/invite/<code>), XXXX-XXXX-XXXX; empty: none
+	// NoticeVersion is the welcome notice's version: a visitor cookie set
+	// under another is ignored, so raising it shows everyone the notice again.
+	NoticeVersion int
 }
 
 // Validate reports the first bad value.
@@ -67,6 +72,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("public_token must be at least %d characters with public_addr set (openssl rand -hex 24)", MinTokenLen)
 	case c.PublicAddr != "" && c.PublicCookie < time.Minute:
 		return fmt.Errorf("public_cookie %s is below 1m", c.PublicCookie)
+	case c.PublicAddr != "" && c.InviteCode != "" && !ValidInviteCode(c.InviteCode):
+		return fmt.Errorf("invite_code %q is not XXXX-XXXX-XXXX from %s", c.InviteCode, inviteAlphabet)
+	case c.PublicAddr != "" && c.NoticeVersion < 1:
+		return fmt.Errorf("notice_version %d is below 1", c.NoticeVersion)
 	case c.PublicAddr != "" && c.PublicAddr == c.Addr:
 		return errors.New("public_addr is the same as addr")
 	}
@@ -154,6 +163,7 @@ func (s *Server) routes(public bool) http.Handler {
 	mux.HandleFunc("GET /front", s.front)
 	mux.HandleFunc("GET /front/edition", s.frontEdition)
 	mux.HandleFunc("GET /front/{id}", s.story)
+	mux.HandleFunc("POST /notice", s.notice)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	if public {
@@ -301,6 +311,7 @@ type chip struct {
 
 // pageView is the whole page.
 type pageView struct {
+	Notice   *noticeView // the welcome notice's form; nil: no notice
 	Strip    stripView
 	Panels   panelsView
 	Views    []chip
@@ -382,6 +393,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		sep = "&"
 	}
 	pv.SSE = "/updates" + q + sep + "since=" + strconv.FormatInt(lastVisit.Unix(), 10)
+	pv.Notice = noticeFor(r)
 	s.write(w, "page", pv)
 }
 
@@ -410,6 +422,7 @@ func (s *Server) dayPage(w http.ResponseWriter, r *http.Request, f filter, day, 
 		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(), "Only events its own " + name + " cluster found; again for all", name == f.Focus})
 	}
 	pv.Adult = adultChip(f)
+	pv.Notice = noticeFor(r)
 	s.write(w, "page", pv)
 }
 
