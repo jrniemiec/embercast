@@ -27,8 +27,9 @@ type point struct {
 
 // opening is one event opened today, for the panels.
 type opening struct {
-	at   time.Time
-	kind string
+	at    time.Time
+	kind  string
+	adult bool
 }
 
 // Live is the page's model, built from the topics: the events to show, the
@@ -103,7 +104,7 @@ func (l *Live) ApplyEvent(e *event.Event) (old *event.Event) {
 	if e.MergedInto != "" || e.FirstSeen.Before(l.day) {
 		delete(l.opened, e.ID)
 	} else {
-		l.opened[e.ID] = opening{e.FirstSeen, e.Kind}
+		l.opened[e.ID] = opening{e.FirstSeen, e.Kind, e.Adult}
 	}
 	return old
 }

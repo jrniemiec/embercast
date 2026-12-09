@@ -167,3 +167,4 @@ a[data-qtip] { cursor: pointer; }
 .sw a:hover { color: var(--link-hover); }
 .sw b { color: var(--text); font-weight: 600; }
 .asstory { font: 500 11px var(--mono); margin-left: 10px; }
+.adult { font-size: 0.75em; color: var(--bg); background: var(--amber); padding: 0 4px; border-radius: 2px; }

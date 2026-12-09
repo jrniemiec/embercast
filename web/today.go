@@ -42,11 +42,12 @@ var kindChips = []struct{ Kind, Label, Tip string }{
 type filter struct {
 	View, Kind, Focus string
 	Day               string // checked by the page; "" on the live table
+	Adult             bool   // show adult events (event.Event.Adult); hidden by default
 }
 
 // filterFrom reads a filter from a request's query, defaulting bad values.
 func filterFrom(q url.Values) filter {
-	f := filter{View: q.Get("view"), Kind: q.Get("kind"), Focus: q.Get("focus"), Day: q.Get("day")}
+	f := filter{View: q.Get("view"), Kind: q.Get("kind"), Focus: q.Get("focus"), Day: q.Get("day"), Adult: q.Get("adult") == "1"}
 	if f.View != ViewClosed {
 		f.View = ViewOpen
 	}
@@ -68,14 +69,21 @@ func (f filter) query() string {
 	if f.Day != "" {
 		v.Set("day", f.Day)
 	}
+	if f.Adult {
+		v.Set("adult", "1")
+	}
 	if len(v) == 0 {
 		return ""
 	}
 	return "?" + v.Encode()
 }
 
-// kindOK reports whether e's kind passes f.
+// kindOK reports whether e's kind passes f. An adult event passes only
+// when f shows adult events, whatever the kind.
 func (f filter) kindOK(e *event.Event) bool {
+	if e.Adult && !f.Adult {
+		return false
+	}
 	switch f.Kind {
 	case KindAll:
 		return true
@@ -99,6 +107,7 @@ func (f filter) match(e *event.Event, day time.Time) bool {
 // rowView is one table row.
 type rowView struct {
 	ID, Title, Entities, Category, Kind string
+	Adult                               bool
 	FirstSeen, FirstSrc                 string
 	Wiki, WikiURL, WikiSince            string // the first Wikipedia page and when it started spiking; empty if none
 	HasB, BActive, HasW, WActive        bool
@@ -133,7 +142,7 @@ func comma(n int) string {
 
 // row builds e's row; its numbers are tallyOf's. Call it with l.mu held.
 func (l *Live) row(e *event.Event, now, lastVisit time.Time) rowView {
-	r := rowView{ID: e.ID, Title: e.Title, Category: e.Category, Kind: e.Kind,
+	r := rowView{ID: e.ID, Title: e.Title, Category: e.Category, Kind: e.Kind, Adult: e.Adult,
 		FirstSeen: clock(e.FirstSeen, now), FirstSrc: "B"}
 	if e.FirstSource == "wiki" {
 		r.FirstSrc = "W"
@@ -392,7 +401,7 @@ func (l *Live) panels(f filter, now time.Time) panelsView {
 	hours := int(now.Sub(l.day)/time.Hour) + 1
 	perHour := make([]int, hours)
 	for _, o := range l.opened {
-		if !f.kindOK(&event.Event{Kind: o.kind}) {
+		if !f.kindOK(&event.Event{Kind: o.kind, Adult: o.adult}) {
 			continue
 		}
 		if h := int(o.at.Sub(l.day) / time.Hour); h >= 0 && h < hours {

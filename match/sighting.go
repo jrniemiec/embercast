@@ -16,7 +16,7 @@ func FromCluster(c bus.Cluster) event.Sighting {
 	s := event.Sighting{
 		Source: event.SourceBsky, Ref: c.ID, Title: c.Title, Kind: c.Kind, Category: c.Category, Focus: c.Focus,
 		Entities: c.Entities, FirstSeen: c.At, LastSeen: c.At,
-		Size: c.Posts, Voices: c.Authors, Burst: c.Burst, Active: c.Rising, Vector: c.Centroid,
+		Size: c.Posts, Voices: c.Authors, Burst: c.Burst, Active: c.Rising, Adult: c.Adult, Vector: c.Centroid,
 		Description: c.Description,
 	}
 	for i, uri := range c.Samples {

@@ -179,3 +179,20 @@ func TestFocusFromSightings(t *testing.T) {
 		t.Fatalf("empty focus is published: %s", b)
 	}
 }
+
+// Adult follows the best social sighting, as Kind: an adult cluster alone
+// makes the event adult, one merged into a bigger story does not.
+func TestAdultFromBestSocial(t *testing.T) {
+	ad := cluster("ad", "meme", "NSFW content", 30, t0, true)
+	ad.Adult = true
+	e := Open(ad, t0)
+	if !e.Adult {
+		t.Error("an adult cluster's event is not adult")
+	}
+	if _, err := e.Add(cluster("news", "news", "Pattinson cast as Bond", 20, t0, true), t0); err != nil {
+		t.Fatal(err)
+	}
+	if e.Adult || e.Kind != "news" {
+		t.Errorf("with a news cluster: adult %v, kind %s; want false, news", e.Adult, e.Kind)
+	}
+}

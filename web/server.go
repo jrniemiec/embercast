@@ -306,6 +306,7 @@ type pageView struct {
 	Views    []chip
 	Kinds    []chip
 	Focuses  []chip // focus areas ("tech"): the events their clusters found
+	Adult    chip   // shows or hides adult events
 	Rows     []rowView
 	NewCount int
 	Since    string
@@ -315,6 +316,13 @@ type pageView struct {
 	Day        string // e.g. "Sunday, November 29, 2026"; "" on the live table
 	Prev, Next string // links to the day before and after; "" when none
 	NextToday  bool   // Next is the live table
+}
+
+// adultChip turns adult events on or off, keeping the rest of f.
+func adultChip(f filter) chip {
+	to := f
+	to.Adult = !f.Adult
+	return chip{"adult", "/table" + to.query(), "Sexual content, hidden by default; again to hide", f.Adult}
 }
 
 // seenCookie holds the time of the last page load, for "new since".
@@ -348,20 +356,21 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		Since: clock(lastVisit, now), Closed: f.View == ViewClosed}
 	for _, v := range []struct{ View, Label, Tip string }{
 		{ViewOpen, "open", "Events in progress"}, {ViewClosed, "closed today", "Confirmed events that ended today"}} {
-		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{View: v.View, Kind: f.Kind, Focus: f.Focus}.query(), v.Tip, v.View == f.View})
+		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{View: v.View, Kind: f.Kind, Focus: f.Focus, Adult: f.Adult}.query(), v.Tip, v.View == f.View})
 	}
 	for _, k := range kindChips {
-		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: f.View, Kind: k.Kind, Focus: f.Focus}.query(), k.Tip, k.Kind == f.Kind})
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: f.View, Kind: k.Kind, Focus: f.Focus, Adult: f.Adult}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	// One chip per focus area seen in events; the one on turns it off.
 	for _, name := range s.live.focuses(f.Focus) {
-		to := filter{View: f.View, Kind: f.Kind, Focus: name}
+		to := filter{View: f.View, Kind: f.Kind, Focus: name, Adult: f.Adult}
 		if name == f.Focus {
 			to.Focus = ""
 		}
 		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(),
 			"Only events its own " + name + " cluster found, with easier limits; again for all", name == f.Focus})
 	}
+	pv.Adult = adultChip(f)
 	for _, row := range pv.Rows {
 		if row.New {
 			pv.NewCount++
@@ -391,15 +400,16 @@ func (s *Server) dayPage(w http.ResponseWriter, r *http.Request, f filter, day, 
 	pv := pageView{Strip: st, Rows: s.live.dayRows(f, day, now), Day: day.Format("Monday, January 2, 2006")}
 	pv.Prev, pv.Next, pv.NextToday = s.live.dayNav(f, day, now)
 	for _, k := range kindChips {
-		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: ViewOpen, Kind: k.Kind, Focus: f.Focus, Day: f.Day}.query(), k.Tip, k.Kind == f.Kind})
+		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: ViewOpen, Kind: k.Kind, Focus: f.Focus, Day: f.Day, Adult: f.Adult}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	for _, name := range s.live.focuses(f.Focus) {
-		to := filter{View: ViewOpen, Kind: f.Kind, Focus: name, Day: f.Day}
+		to := filter{View: ViewOpen, Kind: f.Kind, Focus: name, Day: f.Day, Adult: f.Adult}
 		if name == f.Focus {
 			to.Focus = ""
 		}
 		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(), "Only events its own " + name + " cluster found; again for all", name == f.Focus})
 	}
+	pv.Adult = adultChip(f)
 	s.write(w, "page", pv)
 }
 

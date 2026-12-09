@@ -148,8 +148,9 @@ func (e *Event) derive() {
 			e.Title, e.Summary = b.Title, b.Description
 		}
 	}
+	e.Adult = false
 	if b := bestSocial(e.Sightings); b != nil {
-		e.Kind = b.Kind
+		e.Kind, e.Adult = b.Kind, b.Adult
 	}
 	e.Focus = ""
 	for _, s := range ss {

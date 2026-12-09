@@ -65,3 +65,12 @@ func TestSightingFocus(t *testing.T) {
 		t.Fatalf("general cluster: focus %q", s.Focus)
 	}
 }
+
+func TestFromClusterAdult(t *testing.T) {
+	if s := FromCluster(bus.Cluster{ID: "c", Adult: true, AdultBy: []string{"llm"}}); !s.Adult {
+		t.Error("the cluster's adult flag is lost")
+	}
+	if s := FromCluster(bus.Cluster{ID: "c"}); s.Adult {
+		t.Error("adult without the flag")
+	}
+}

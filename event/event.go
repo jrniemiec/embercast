@@ -52,6 +52,7 @@ type Sighting struct {
 	Voices    int       `json:"voices"`          // distinct authors or editors in its window
 	Burst     float64   `json:"burst"`           // burst score
 	Active    bool      `json:"active"`          // still rising or spiking, and seen within FadeAfter
+	Adult     bool      `json:"adult,omitempty"` // the cluster is flagged adult (bus.Cluster.Adult); false for a page
 	Vector    []float32 `json:"-"`               // unit length: a cluster's centroid, a page's text embedding; match only, not published
 
 	// What a person reads and clicks on the web page.
@@ -107,6 +108,7 @@ type Event struct {
 	Category    string     `json:"category"`        //
 	Kind        string     `json:"kind"`            // of the best social sighting; web filters on it
 	Focus       string     `json:"focus,omitempty"` // of the earliest sighting that has one; web filters on it
+	Adult       bool       `json:"adult,omitempty"` // of the best social sighting, as Kind: one adult cluster merged into a story does not hide it; web hides adult events
 	Entities    []string   `json:"entities"`        // every sighting's, first seen first
 	FirstSeen   time.Time  `json:"first_seen"`
 	FirstSource string     `json:"first_source"` // the source of the earliest sighting
