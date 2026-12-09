@@ -51,6 +51,9 @@ type Post struct {
 	// The author's self-labels (porn, sexual, nudity, graphic-media), as
 	// the post record carries them; not Bluesky's moderation labels.
 	Labels []string `json:"labels,omitempty"`
+	// Hashtags, lower-cased, without the #: from the text and the record's
+	// extra tags.
+	Tags []string `json:"tags,omitempty"`
 }
 
 // Card is a post's link card (app.bsky.embed.external): the page it links

@@ -395,8 +395,10 @@ type record struct {
 		Features []struct {
 			Type string `json:"$type"`
 			URI  string `json:"uri"`
+			Tag  string `json:"tag"`
 		} `json:"features"`
 	} `json:"facets"`
+	Tags []string `json:"tags"` // extra hashtags not in the text
 	// Self-labels (com.atproto.label.defs#selfLabels): what the author
 	// marked the post as, e.g. porn or graphic-media.
 	Labels *struct {
@@ -404,6 +406,29 @@ type record struct {
 			Val string `json:"val"`
 		} `json:"values"`
 	} `json:"labels"`
+}
+
+// tags returns the post's hashtags, from the text's tag facets and then the
+// record's extra tags: lower-cased, without the leading # or repeats.
+func (r *record) tags() []string {
+	var out []string
+	add := func(t string) {
+		t = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(t), "#"))
+		if t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	for _, f := range r.Facets {
+		for _, x := range f.Features {
+			if x.Type == facetTag {
+				add(x.Tag)
+			}
+		}
+	}
+	for _, t := range r.Tags {
+		add(t)
+	}
+	return out
 }
 
 // labels returns the post's self-labels, without empty values or repeats.
@@ -435,7 +460,10 @@ type external struct {
 	Description string `json:"description"`
 }
 
-const facetLink = "app.bsky.richtext.facet#link"
+const (
+	facetLink = "app.bsky.richtext.facet#link"
+	facetTag  = "app.bsky.richtext.facet#tag"
+)
 
 // card returns the post's link card, or nil.
 func (r *record) card() *bus.Card {
@@ -535,6 +563,7 @@ func toPost(ev jetstreamEvent, lang string, minRunes int, minLatin float64) (p b
 		Card:   card,
 		Links:  r.links(),
 		Labels: r.labels(),
+		Tags:   r.tags(),
 	}
 	if r.Reply != nil {
 		p.ReplyTo = r.Reply.Parent.URI

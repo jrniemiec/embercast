@@ -575,3 +575,32 @@ func TestToPostLabels(t *testing.T) {
 		t.Errorf("empty labels are on the wire: %s", b)
 	}
 }
+
+// Hashtags come from the text's tag facets, then the record's extra tags:
+// lower-cased, without # or repeats; link facets are not tags.
+func TestToPostTags(t *testing.T) {
+	ev := decode(t, `{"did":"did:plc:a","time_us":1794333502662637,"cursor":7,"kind":"commit",
+		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3abc",
+		"record":{"text":"`+longText+` #NSFW #porn","createdAt":"2026-11-10T17:58:22.408Z","langs":["en"],
+		"facets":[
+			{"index":{"byteStart":0,"byteEnd":5},"features":[{"$type":"app.bsky.richtext.facet#tag","tag":"NSFW"}]},
+			{"index":{"byteStart":6,"byteEnd":11},"features":[{"$type":"app.bsky.richtext.facet#tag","tag":"porn"}]},
+			{"index":{"byteStart":0,"byteEnd":1},"features":[{"$type":"app.bsky.richtext.facet#link","uri":"https://x.example"}]}],
+		"tags":["#OnlyFans","nsfw",""]}}}`)
+	p, drop, _ := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin)
+	if drop != "" {
+		t.Fatalf("dropped: %s", drop)
+	}
+	if !slices.Equal(p.Tags, []string{"nsfw", "porn", "onlyfans"}) {
+		t.Errorf("tags %v, want [nsfw porn onlyfans]", p.Tags)
+	}
+
+	p, _, _ = toPost(decode(t, postEvent(1, []string{"en"}, longText)), "en", DefaultMinRunes, DefaultMinLatin)
+	if p.Tags != nil {
+		t.Errorf("tags %v on a post without them", p.Tags)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "tags") {
+		t.Errorf("empty tags are on the wire: %s", b)
+	}
+}
