@@ -110,6 +110,7 @@ func (e *Embedder) Embed(ctx context.Context, posts []bus.Post) ([]bus.Vector, S
 		out = append(out, bus.Vector{
 			V: bus.VectorV, At: p.At, URI: p.URI, Author: p.Author,
 			Text: p.Text, ReplyTo: p.ReplyTo, Card: p.Card, Links: p.Links,
+			Labels: p.Labels, Tags: p.Tags,
 			Model: e.Model.Model, Vector: vecs[texts[i]],
 		})
 	}

@@ -62,11 +62,12 @@ func TestEmbedBareLinkByCardTitle(t *testing.T) {
 	e := NewEmbedder(o, 2, 2, 100, 5, 1000)
 	card := &bus.Card{URL: "https://example.com/x", Title: "Quake hits Valparaiso"}
 	vs, st, err := e.Embed(context.Background(), []bus.Post{{URI: "1", Author: "a", Text: "example.com/x", Card: card,
-		Links: []string{card.URL}}})
+		Links: []string{card.URL}, Labels: []string{"porn"}, Tags: []string{"nsfw"}}})
 	if err != nil || st.Short != 0 || len(vs) != 1 {
 		t.Fatalf("err %v, stats %+v, %d vectors", err, st, len(vs))
 	}
-	if vs[0].Text != "example.com/x" || vs[0].Card != card || len(vs[0].Links) != 1 {
+	if vs[0].Text != "example.com/x" || vs[0].Card != card || len(vs[0].Links) != 1 ||
+		len(vs[0].Labels) != 1 || len(vs[0].Tags) != 1 {
 		t.Errorf("vector: %+v", vs[0])
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,11 +24,25 @@ const (
 	DefaultSamples      = 5
 	DefaultMinAuthors   = 5
 
+	// A cluster is adult when this share of its window's posts are marked:
+	// self-labelled, adult-tagged, or by an author who posted such a post
+	// within DefaultAdultAuthorTTL.
+	DefaultAdultShare     = 0.2
+	DefaultAdultAuthorTTL = 7 * 24 * time.Hour
+
 	// DefaultReplay is how much of bsky.vectors work cluster reads again at
 	// every start: one burst half-life, so a steady cluster's baseline is
 	// half way to its level and it does not rise falsely.
 	DefaultReplay = 6 * time.Hour
 )
+
+// AdultLabels are the self-labels that mark a post as adult. Others, such
+// as !no-unauthenticated (hide from logged-out viewers), do not.
+var AdultLabels = []string{"porn", "sexual", "nudity", "graphic-media"}
+
+// DefaultAdultTags are hashtags that mark a post as adult, lower-case and
+// without the #.
+var DefaultAdultTags = []string{"nsfw", "porn", "onlyfans", "nudes"}
 
 // Config sets the join threshold, the window and eviction.
 type Config struct {
@@ -39,6 +54,10 @@ type Config struct {
 	MinAuthors   int               // a bursting cluster rises only with this many distinct authors in the window
 	Focus        string            // the focus area's name ("tech"): put before cluster IDs and on every cluster; empty for the general cluster
 	Feeds        map[string]string // author DID -> feed name: every post of a feed's accounts goes to that feed's one cluster
+
+	AdultTags      []string      // hashtags that mark a post as adult, lower-case, without #
+	AdultShare     float64       // a cluster is adult when this share of its window's posts are marked
+	AdultAuthorTTL time.Duration // an author's later posts count as marked for this long after a marked post; 0: never
 }
 
 // DefaultConfig returns the defaults above.
@@ -46,6 +65,7 @@ func DefaultConfig() Config {
 	return Config{
 		Threshold: DefaultThreshold, Window: DefaultWindow, Bucket: DefaultBucket,
 		SingletonTTL: DefaultSingletonTTL, Samples: DefaultSamples, MinAuthors: DefaultMinAuthors,
+		AdultTags: DefaultAdultTags, AdultShare: DefaultAdultShare, AdultAuthorTTL: DefaultAdultAuthorTTL,
 	}
 }
 
@@ -64,20 +84,60 @@ func (c Config) Validate() error {
 		return errors.New("samples must not be negative")
 	case c.MinAuthors < 1:
 		return errors.New("min_authors must be at least 1")
+	case c.AdultShare <= 0 || c.AdultShare > 1:
+		return errors.New("adult_share must be in (0, 1]")
+	case c.AdultAuthorTTL < 0:
+		return errors.New("adult_author_ttl must not be negative")
 	}
 	return nil
 }
 
 // Set holds the live clusters. It is not safe for concurrent use.
 type Set struct {
-	cfg  Config
-	live []*Cluster // every post is compared with all of them
-	byID map[string]*Cluster
-	dims int // vector length, fixed by the first post
+	cfg    Config
+	live   []*Cluster // every post is compared with all of them
+	byID   map[string]*Cluster
+	dims   int                  // vector length, fixed by the first post
+	marked map[string]time.Time // author → time of their newest labelled or tagged post
 }
 
 // NewSet returns an empty Set; cfg must be valid.
-func NewSet(cfg Config) *Set { return &Set{cfg: cfg, byID: make(map[string]*Cluster)} }
+func NewSet(cfg Config) *Set {
+	return &Set{cfg: cfg, byID: make(map[string]*Cluster), marked: make(map[string]time.Time)}
+}
+
+// mark says why v counts as adult, or markNone: its own self-label or
+// hashtag first, then its author's recent marked post. A labelled or tagged
+// post makes its author remembered.
+func (s *Set) mark(v bus.Vector, at time.Time) mark {
+	m := markNone
+	switch {
+	case hasAny(v.Labels, AdultLabels):
+		m = markLabels
+	case hasAny(v.Tags, s.cfg.AdultTags):
+		m = markTags
+	}
+	if m != markNone {
+		if at.After(s.marked[v.Author]) {
+			s.marked[v.Author] = at
+		}
+		return m
+	}
+	if t, ok := s.marked[v.Author]; ok && at.Sub(t) < s.cfg.AdultAuthorTTL {
+		return markAuthors
+	}
+	return markNone
+}
+
+// hasAny reports whether ss and of share a value.
+func hasAny(ss, of []string) bool {
+	for _, s := range ss {
+		if slices.Contains(of, s) {
+			return true
+		}
+	}
+	return false
+}
 
 // Assign puts v into the nearest cluster, or into a new one if none is at
 // the threshold. now is the current time: a post dated after it counts as
@@ -94,15 +154,16 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 	if !at.After(now.Add(-s.cfg.Window)) {
 		return nil, false, nil
 	}
+	m := s.mark(v, at)
 	if name := s.cfg.Feeds[v.Author]; name != "" {
-		return s.assignFeed(name, v, at)
+		return s.assignFeed(name, v, at, m)
 	}
 	best, sim := s.nearest(v.Vector)
 	if best != nil && sim >= s.cfg.Threshold {
-		best.add(v, at, s.cfg)
+		best.add(v, at, m, s.cfg)
 		return best, false, nil
 	}
-	c = newCluster(v, at, s.cfg)
+	c = newCluster(v, at, m, s.cfg)
 	s.live = append(s.live, c)
 	s.byID[c.ID] = c
 	return c, true, nil
@@ -112,16 +173,16 @@ func (s *Set) Assign(v bus.Vector, now time.Time) (c *Cluster, isNew bool, err e
 // A feed is one or more accounts that post an organisation's announcements
 // (the AWS what's-new bots): one cluster for all of it, so each item does
 // not rise as a story of its own.
-func (s *Set) assignFeed(name string, v bus.Vector, at time.Time) (*Cluster, bool, error) {
+func (s *Set) assignFeed(name string, v bus.Vector, at time.Time, m mark) (*Cluster, bool, error) {
 	id := "feed-" + name
 	if s.cfg.Focus != "" {
 		id = s.cfg.Focus + "-" + id
 	}
 	if c := s.byID[id]; c != nil {
-		c.add(v, at, s.cfg)
+		c.add(v, at, m, s.cfg)
 		return c, false, nil
 	}
-	c := newCluster(v, at, s.cfg)
+	c := newCluster(v, at, m, s.cfg)
 	c.ID, c.feed = id, true
 	s.live = append(s.live, c)
 	s.byID[id] = c
@@ -203,6 +264,11 @@ func (s *Set) Evict(now time.Time) []*Cluster {
 	}
 	clear(s.live[len(kept):])
 	s.live = kept
+	for a, t := range s.marked {
+		if now.Sub(t) >= s.cfg.AdultAuthorTTL {
+			delete(s.marked, a)
+		}
+	}
 	return out
 }
 

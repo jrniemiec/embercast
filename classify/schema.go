@@ -35,6 +35,7 @@ type TitleReply struct {
 	Entities    []string `json:"entities"`
 	Kind        string   `json:"kind"`
 	Reason      string   `json:"reason"`
+	Sexual      bool     `json:"sexual"` // mainly sexual content; a reply without it is false
 }
 
 // parseTitle reads a reply: one JSON object, possibly wrapped in a code

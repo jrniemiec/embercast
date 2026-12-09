@@ -483,12 +483,12 @@ func (r *clusterRun) titled(res titleRes) error {
 		model = res.calls[len(res.calls)-1].Model // the call whose reply was accepted
 	}
 	c.Label = cluster.Label{Title: l.Title, Description: l.Description, Category: l.Category, Kind: l.Kind,
-		Keywords: l.Keywords, Entities: l.Entities, Model: model}
+		Keywords: l.Keywords, Entities: l.Entities, Model: model, Sexual: l.Sexual}
 	r.st.titled++
 	clusterTitled.Inc()
 	r.log.Info(elog.MsgClusterTitled, elog.Cluster, c.ID, "kind", l.Kind, elog.Title, l.Title, "description", l.Description,
 		elog.Category, l.Category,
-		"keywords", l.Keywords, "entities", l.Entities, elog.Reason, l.Reason, elog.Posts, c.Posts(),
+		"keywords", l.Keywords, "entities", l.Entities, elog.Reason, l.Reason, "sexual", l.Sexual, elog.Posts, c.Posts(),
 		elog.Model, model, "prompt", classify.TitlePrompt, "calls", len(res.calls), "tokens_in", in, "tokens_out", out,
 		elog.Took, took.Round(time.Millisecond).String())
 	m, ok := r.last[c.ID]
@@ -497,6 +497,7 @@ func (r *clusterRun) titled(res titleRes) error {
 	}
 	m.Title, m.Description, m.Category, m.Kind, m.TitleModel = l.Title, l.Description, l.Category, l.Kind, model
 	m.Keywords, m.Entities = slices.Clone(l.Keywords), slices.Clone(l.Entities)
+	m.Adult, m.AdultBy = c.Adult()
 	r.last[c.ID] = m
 	if err := r.sink.Write(m); err != nil {
 		return err

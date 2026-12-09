@@ -8,9 +8,9 @@ import (
 )
 
 // TitlePrompt is the version of the title prompt in use.
-const TitlePrompt = "title-v3"
+const TitlePrompt = "title-v4"
 
-//go:embed prompts/title-v3.txt
+//go:embed prompts/title-v4.txt
 var titlePrompt string
 
 // maxSampleRunes cuts each example post; a Bluesky post is at most 300

@@ -11,6 +11,7 @@ import (
 // until classify has labelled the cluster. An end update has Rising false.
 func Snapshot(u Update) bus.Cluster {
 	c := u.Cluster
+	adult, adultBy := c.Adult()
 	samples := make([]string, len(c.Samples))
 	texts := make([]string, len(c.Samples))
 	cards := make([]*bus.Card, len(c.Samples))
@@ -38,6 +39,8 @@ func Snapshot(u Update) bus.Cluster {
 		Texts:       texts,
 		Cards:       cards,
 		Links:       c.Links(),
+		Adult:       adult,
+		AdultBy:     adultBy,
 	}
 }
 

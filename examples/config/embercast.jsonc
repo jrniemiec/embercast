@@ -146,6 +146,14 @@
     // burst baselines; bsky.vectors keeps 24h.
     "replay": "6h0m0s",
     "title": true, // label rising clusters with classify (below)
+    // Adult clusters (sexual content). A post is marked by an adult
+    // self-label (porn, sexual, nudity, graphic-media), by one of these
+    // hashtags, or by its author having posted such a post within
+    // adult_author_ttl. A cluster is adult when adult_share of its window's
+    // posts are marked, or when the title call says sexual.
+    "adult_tags": ["nsfw", "porn", "onlyfans", "nudes"],
+    "adult_share": 0.2,
+    "adult_author_ttl": "168h0m0s",
   },
 
   // The burst detector work cluster runs per cluster.

@@ -232,6 +232,10 @@ type Cluster struct {
 	MinAuthors   int      `json:"min_authors"`   // distinct authors a bursting cluster needs to rise
 	Replay       Duration `json:"replay"`        // bsky.vectors read again at every start, to rebuild clusters and baselines
 	Title        bool     `json:"title"`         // label rising clusters with classify
+
+	AdultTags      []string `json:"adult_tags"`       // hashtags that mark a post as adult, lower-case, without #
+	AdultShare     float64  `json:"adult_share"`      // a cluster is adult when this share of its window's posts are marked
+	AdultAuthorTTL Duration `json:"adult_author_ttl"` // an author's later posts count as marked for this long after a marked post
 }
 
 // Wikiwatch configures work wikiwatch. Window to Samples map onto
@@ -323,6 +327,10 @@ func (c Cluster) Config() cluster.Config {
 		SingletonTTL: c.SingletonTTL.D(),
 		Samples:      c.Samples,
 		MinAuthors:   c.MinAuthors,
+
+		AdultTags:      c.AdultTags,
+		AdultShare:     c.AdultShare,
+		AdultAuthorTTL: c.AdultAuthorTTL.D(),
 	}
 }
 
@@ -465,6 +473,10 @@ func Default() Config {
 			MinAuthors:   cluster.DefaultMinAuthors,
 			Replay:       Duration(cluster.DefaultReplay),
 			Title:        true,
+
+			AdultTags:      cluster.DefaultAdultTags,
+			AdultShare:     cluster.DefaultAdultShare,
+			AdultAuthorTTL: Duration(cluster.DefaultAdultAuthorTTL),
 		},
 		Burst: Burst{
 			Bucket:     Duration(burst.DefaultBucket),

@@ -167,3 +167,15 @@ func TestReplay(t *testing.T) {
 		t.Errorf("unknown job: err = %v, calls = %d", err, len(f.inputs))
 	}
 }
+
+// sexual is read when present and false when a reply leaves it out.
+func TestParseTitleSexual(t *testing.T) {
+	r, err := parseTitle(`{"title": "t", "category": "other", "kind": "spam", "sexual": true}`)
+	if err != nil || !r.Sexual {
+		t.Errorf("parseTitle = %+v, %v; want sexual", r, err)
+	}
+	r, err = parseTitle(`{"title": "t", "category": "other", "kind": "news"}`)
+	if err != nil || r.Sexual {
+		t.Errorf("parseTitle = %+v, %v; want not sexual", r, err)
+	}
+}

@@ -19,12 +19,24 @@ type Window struct {
 	shares  map[string]map[string]int // link card URL (see linkKey) → author → posts
 	cards   map[string]bus.Card       // link card URL → the first card seen for it
 	posts   int
+	marked  [markAuthors + 1]int // posts in the window by mark
 }
 
 type entry struct {
 	author string
 	link   string // linkKey of the post's card; empty without one
+	mark   mark
 }
+
+// mark is why a post counts as adult, for Cluster.Adult.
+type mark uint8
+
+const (
+	markNone    mark = iota
+	markLabels       // an adult self-label (AdultLabels)
+	markTags         // an adult hashtag (Config.AdultTags)
+	markAuthors      // neither, but its author posted a labelled or tagged post lately
+)
 
 // NewWindow returns an empty Window with buckets of width.
 func NewWindow(width time.Duration) Window {
@@ -34,7 +46,13 @@ func NewWindow(width time.Duration) Window {
 
 // Add counts one post by author at time at, with its link card or nil.
 func (w *Window) Add(at time.Time, author string, card *bus.Card) {
-	e := entry{author: author}
+	w.addMarked(at, author, card, markNone)
+}
+
+// addMarked is Add with the post's adult mark.
+func (w *Window) addMarked(at time.Time, author string, card *bus.Card, m mark) {
+	e := entry{author: author, mark: m}
+	w.marked[m]++
 	if card != nil {
 		e.link = linkKey(card.URL)
 		if w.shares[e.link] == nil {
@@ -59,6 +77,7 @@ func (w *Window) Expire(from time.Time) {
 			if w.authors[e.author]--; w.authors[e.author] == 0 {
 				delete(w.authors, e.author)
 			}
+			w.marked[e.mark]--
 			if e.link == "" {
 				continue
 			}
@@ -78,6 +97,12 @@ func (w *Window) Expire(from time.Time) {
 
 // Posts returns the posts in the window.
 func (w *Window) Posts() int { return w.posts }
+
+// Marked returns the posts in the window marked by a self-label, by a
+// hashtag, and by their author only.
+func (w *Window) Marked() (labels, tags, authors int) {
+	return w.marked[markLabels], w.marked[markTags], w.marked[markAuthors]
+}
 
 // Authors returns the distinct authors in the window: one bot is one voice.
 func (w *Window) Authors() int { return len(w.authors) }

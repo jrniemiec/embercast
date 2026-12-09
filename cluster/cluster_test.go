@@ -227,3 +227,102 @@ func TestLinkKey(t *testing.T) {
 		}
 	}
 }
+
+// adultSet returns a Set with share 0.2 and the default tags, and posts n
+// posts of story 0 at t0, one per author a0, a1, …; mark(i) dresses post i.
+func adultSet(t *testing.T, n int, mark func(i int, v *bus.Vector)) (*Set, *Cluster) {
+	t.Helper()
+	r := rand.New(rand.NewPCG(5, 6))
+	s := NewSet(DefaultConfig())
+	var c *Cluster
+	for i := range n {
+		v := post(r, 0, fmt.Sprintf("a%d", i), t0)
+		mark(i, &v)
+		c, _ = assign(t, s, v, t0)
+	}
+	return s, c
+}
+
+func TestAdultByShare(t *testing.T) {
+	// 10 posts: 1 labelled, 1 tagged = 20%: adult by labels and tags.
+	_, c := adultSet(t, 10, func(i int, v *bus.Vector) {
+		switch i {
+		case 0:
+			v.Labels = []string{"porn"}
+		case 1:
+			v.Tags = []string{"travel", "nsfw"}
+		}
+	})
+	if adult, by := c.Adult(); !adult || fmt.Sprint(by) != "[labels tags]" {
+		t.Errorf("adult %v by %v, want true by [labels tags]", adult, by)
+	}
+
+	// 1 of 10 = 10%: not adult, and no signal is named.
+	_, c = adultSet(t, 10, func(i int, v *bus.Vector) {
+		if i == 0 {
+			v.Labels = []string{"sexual"}
+		}
+	})
+	if adult, by := c.Adult(); adult || by != nil {
+		t.Errorf("adult %v by %v, want false", adult, by)
+	}
+}
+
+// !no-unauthenticated is a self-label, but not an adult one.
+func TestAdultIgnoresOtherLabels(t *testing.T) {
+	_, c := adultSet(t, 2, func(i int, v *bus.Vector) { v.Labels = []string{"!no-unauthenticated"} })
+	if adult, _ := c.Adult(); adult {
+		t.Error("adult from !no-unauthenticated")
+	}
+}
+
+// An author's tagged post marks their later posts, until AdultAuthorTTL.
+func TestAdultAuthorMemory(t *testing.T) {
+	r := rand.New(rand.NewPCG(7, 8))
+	s := NewSet(DefaultConfig())
+	v := post(r, 1, "spammer", t0) // another story, so it does not join below
+	v.Tags = []string{"OnlyFans"}  // tags are lower-cased by the reader; this one is not a match
+	assign(t, s, v, t0)
+	if _, ok := s.marked["spammer"]; ok {
+		t.Fatal("an upper-case tag marked the author")
+	}
+	v.Tags = []string{"onlyfans"}
+	assign(t, s, v, t0)
+
+	later := t0.Add(time.Hour)
+	c, _ := assign(t, s, post(r, 0, "spammer", later), later)
+	if _, _, authors := c.win.Marked(); authors != 1 {
+		t.Errorf("posts marked by author = %d, want 1", authors)
+	}
+	if adult, by := c.Adult(); !adult || fmt.Sprint(by) != "[authors]" {
+		t.Errorf("adult %v by %v, want true by [authors]", adult, by)
+	}
+
+	s.Evict(t0.Add(DefaultAdultAuthorTTL))
+	if _, ok := s.marked["spammer"]; ok {
+		t.Error("author still remembered after adult_author_ttl")
+	}
+}
+
+// The LLM's sexual flag is enough on its own; marks expire with the window.
+func TestAdultByLLMAndExpiry(t *testing.T) {
+	s, c := adultSet(t, 5, func(i int, v *bus.Vector) { v.Labels = []string{"nudity"} })
+	c.Label.Sexual = true
+	if adult, by := c.Adult(); !adult || fmt.Sprint(by) != "[labels llm]" {
+		t.Errorf("adult %v by %v, want true by [labels llm]", adult, by)
+	}
+	c.Label.Sexual = false
+	s.Evict(t0.Add(DefaultWindow + DefaultBucket))
+	if l, tg, a := c.win.Marked(); l+tg+a != 0 {
+		t.Errorf("marks after the window: %d %d %d", l, tg, a)
+	}
+}
+
+// Snapshot carries the flag to bsky.clusters.
+func TestSnapshotAdult(t *testing.T) {
+	_, c := adultSet(t, 3, func(i int, v *bus.Vector) { v.Tags = []string{"porn"} })
+	m := Snapshot(Update{Cluster: c})
+	if !m.Adult || fmt.Sprint(m.AdultBy) != "[tags]" {
+		t.Errorf("snapshot adult %v by %v", m.Adult, m.AdultBy)
+	}
+}

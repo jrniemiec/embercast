@@ -90,8 +90,10 @@ type Vector struct {
 	ReplyTo string    `json:"reply_to"` // empty if not a reply
 	Card    *Card     `json:"card,omitempty"`
 	Links   []string  `json:"links,omitempty"`
-	Model   string    `json:"model"`  // vectors from different models do not compare
-	Vector  Floats    `json:"vector"` // unit length, so a dot product is the cosine
+	Labels  []string  `json:"labels,omitempty"` // the post's self-labels, for cluster's adult check
+	Tags    []string  `json:"tags,omitempty"`   // the post's hashtags, for cluster's adult check
+	Model   string    `json:"model"`            // vectors from different models do not compare
+	Vector  Floats    `json:"vector"`           // unit length, so a dot product is the cosine
 }
 
 // Key returns the partition key: the author's DID, as on bsky.posts.
@@ -183,6 +185,12 @@ type Cluster struct {
 	Texts       []string     `json:"texts"`           // the samples' text, in the same order: what the cluster is about
 	Cards       []*Card      `json:"cards"`           // the samples' link cards, in the same order; null for a sample without one
 	Links       []SharedLink `json:"links"`           // the link cards shared by the most distinct authors in the window, at most 3
+	// Adult is true when any signal says the cluster is sexual content;
+	// AdultBy lists those that did: labels, tags, authors (enough of the
+	// window's posts carry them, see cluster.Config.AdultShare), llm (the
+	// title call's sexual flag).
+	Adult   bool     `json:"adult,omitempty"`
+	AdultBy []string `json:"adult_by,omitempty"`
 }
 
 // SharedLink is a link card shared in a cluster, with how many distinct

@@ -27,11 +27,12 @@ type Cluster struct {
 	Score   burst.Score // from the last closed bucket; set by Tracker
 	Label   Label       // from classify; empty until titled
 
-	bursting bool      // between burst's Start and End
-	feed     bool      // a feed's cluster (Config.Feeds): samples are the newest posts
-	sum      []float32 // sum of the member vectors
-	centroid []float32 // sum, normalized
-	win      Window
+	adultShare float64   // Config.AdultShare
+	bursting   bool      // between burst's Start and End
+	feed       bool      // a feed's cluster (Config.Feeds): samples are the newest posts
+	sum        []float32 // sum of the member vectors
+	centroid   []float32 // sum, normalized
+	win        Window
 }
 
 // Label is what classify says a cluster is about.
@@ -43,6 +44,7 @@ type Label struct {
 	Keywords    []string
 	Entities    []string
 	Model       string // the LLM that wrote it: "ollama:qwen3:8b"
+	Sexual      bool   // the LLM says the posts are mainly sexual content
 }
 
 // Sample is one example post.
@@ -56,7 +58,7 @@ type Sample struct {
 // maxLinks is how many shared link cards a cluster publishes.
 const maxLinks = 3
 
-func newCluster(v bus.Vector, at time.Time, cfg Config) *Cluster {
+func newCluster(v bus.Vector, at time.Time, m mark, cfg Config) *Cluster {
 	h := sha256.Sum256([]byte(v.URI))
 	id := "c" + hex.EncodeToString(h[:6])
 	if cfg.Focus != "" {
@@ -69,15 +71,17 @@ func newCluster(v bus.Vector, at time.Time, cfg Config) *Cluster {
 		sum:      make([]float32, len(v.Vector)),
 		centroid: make([]float32, len(v.Vector)),
 		win:      NewWindow(cfg.Bucket),
+
+		adultShare: cfg.AdultShare,
 	}
-	c.add(v, at, cfg)
+	c.add(v, at, m, cfg)
 	return c
 }
 
 // add puts v into the cluster and moves the centroid towards it. The
 // centroid is the mean of every post ever joined, not only those in the
 // window, so it moves less as the cluster grows.
-func (c *Cluster) add(v bus.Vector, at time.Time, cfg Config) {
+func (c *Cluster) add(v bus.Vector, at time.Time, m mark, cfg Config) {
 	for i, x := range v.Vector {
 		c.sum[i] += x
 	}
@@ -87,7 +91,7 @@ func (c *Cluster) add(v bus.Vector, at time.Time, cfg Config) {
 	if at.After(c.Last) {
 		c.Last = at
 	}
-	c.win.Add(at, v.Author, v.Card)
+	c.win.addMarked(at, v.Author, v.Card, m)
 	s := Sample{URI: v.URI, Author: v.Author, Text: v.Text, Card: v.Card}
 	switch {
 	case c.feed && cfg.Samples > 0:
@@ -118,6 +122,29 @@ func (c *Cluster) Posts() int { return c.win.Posts() }
 
 // Authors returns the distinct authors in the window.
 func (c *Cluster) Authors() int { return c.win.Authors() }
+
+// Adult reports whether the cluster is adult and which signals say so, in
+// the order labels, tags, authors, llm. The first three count only together:
+// when at least Config.AdultShare of the window's posts are marked, each
+// kind of mark present is named. llm is the title call's sexual flag.
+func (c *Cluster) Adult() (bool, []string) {
+	var by []string
+	labels, tags, authors := c.win.Marked()
+	if n := c.Posts(); n > 0 && float64(labels+tags+authors) >= c.adultShare*float64(n) {
+		for _, k := range []struct {
+			name string
+			n    int
+		}{{"labels", labels}, {"tags", tags}, {"authors", authors}} {
+			if k.n > 0 {
+				by = append(by, k.name)
+			}
+		}
+	}
+	if c.Label.Sexual {
+		by = append(by, "llm")
+	}
+	return len(by) > 0, by
+}
 
 // Links returns the link cards shared by the most authors in the window,
 // at most maxLinks.
