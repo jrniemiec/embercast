@@ -307,7 +307,7 @@ func TestAdultAuthorMemory(t *testing.T) {
 // The LLM's sexual flag is enough on its own; marks expire with the window.
 func TestAdultByLLMAndExpiry(t *testing.T) {
 	s, c := adultSet(t, 5, func(i int, v *bus.Vector) { v.Labels = []string{"nudity"} })
-	c.Label.Sexual = true
+	c.Label.Sexual, c.Label.Kind = true, "spam"
 	if adult, by := c.Adult(); !adult || fmt.Sprint(by) != "[labels llm]" {
 		t.Errorf("adult %v by %v, want true by [labels llm]", adult, by)
 	}
@@ -324,5 +324,21 @@ func TestSnapshotAdult(t *testing.T) {
 	m := Snapshot(Update{Cluster: c})
 	if !m.Adult || fmt.Sprint(m.AdultBy) != "[tags]" {
 		t.Errorf("snapshot adult %v by %v", m.Adult, m.AdultBy)
+	}
+}
+
+// A story is never adult by the LLM alone, as for the Andrew Tate charges
+// on 2026-12-09: news and live_event ignore its sexual flag.
+func TestAdultLLMIgnoredForStories(t *testing.T) {
+	_, c := adultSet(t, 5, func(int, *bus.Vector) {})
+	for _, kind := range []string{"news", "live_event"} {
+		c.Label = Label{Kind: kind, Sexual: true}
+		if adult, by := c.Adult(); adult {
+			t.Errorf("%s: adult by %v", kind, by)
+		}
+	}
+	c.Label = Label{Kind: "other", Sexual: true}
+	if adult, by := c.Adult(); !adult || fmt.Sprint(by) != "[llm]" {
+		t.Errorf("other: adult %v by %v, want true by [llm]", adult, by)
 	}
 }

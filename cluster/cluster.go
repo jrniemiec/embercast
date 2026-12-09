@@ -126,7 +126,10 @@ func (c *Cluster) Authors() int { return c.win.Authors() }
 // Adult reports whether the cluster is adult and which signals say so, in
 // the order labels, tags, authors, llm. The first three count only together:
 // when at least Config.AdultShare of the window's posts are marked, each
-// kind of mark present is named. llm is the title call's sexual flag.
+// kind of mark present is named. llm is the title call's sexual flag, taken
+// only when the same call did not call the cluster a story (news,
+// live_event): qwen3 said sexual for a news cluster about sex-crime charges
+// (2026-12-09), while adult spam comes back as spam, promo or other.
 func (c *Cluster) Adult() (bool, []string) {
 	var by []string
 	labels, tags, authors := c.win.Marked()
@@ -140,7 +143,7 @@ func (c *Cluster) Adult() (bool, []string) {
 			}
 		}
 	}
-	if c.Label.Sexual {
+	if c.Label.Sexual && c.Label.Kind != "news" && c.Label.Kind != "live_event" {
 		by = append(by, "llm")
 	}
 	return len(by) > 0, by
