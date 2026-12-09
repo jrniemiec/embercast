@@ -48,6 +48,9 @@ type Post struct {
 	ReplyTo string    `json:"reply_to"`        // empty if not a reply
 	Card    *Card     `json:"card,omitempty"`  // the link card, if the post has one
 	Links   []string  `json:"links,omitempty"` // full URLs linked in the text, in order, without repeats
+	// The author's self-labels (porn, sexual, nudity, graphic-media), as
+	// the post record carries them; not Bluesky's moderation labels.
+	Labels []string `json:"labels,omitempty"`
 }
 
 // Card is a post's link card (app.bsky.embed.external): the page it links

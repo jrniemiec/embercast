@@ -26,6 +26,7 @@ func TestPostRoundTrip(t *testing.T) {
 			ReplyTo: "at://did:plc:xyz/app.bsky.feed.post/3j",
 			Card:    &bus.Card{URL: "https://example.com/quake", Title: "Quake hits Valparaiso", Description: "A 6.1 quake…"},
 			Links:   []string{"https://example.com/quake"},
+			Labels:  []string{"porn", "nudity"},
 		}, published),
 		PostFrom(bus.Post{V: bus.PostV, At: published, URI: "at://did:plc:def/app.bsky.feed.post/3m", Author: "did:plc:def"}, published),
 	}
@@ -53,6 +54,9 @@ func TestPostRoundTrip(t *testing.T) {
 		if len(got.Links) == 0 && len(want.Links) == 0 {
 			got.Links = want.Links
 		}
+		if len(got.Labels) == 0 && len(want.Labels) == 0 {
+			got.Labels = want.Labels
+		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("row %d:\n got %+v\nwant %+v", i, got, want)
 		}
@@ -76,7 +80,7 @@ func TestPostColumns(t *testing.T) {
 	for _, f := range parquet.SchemaOf(Post{}).Fields() {
 		got = append(got, f.Name())
 	}
-	want := []string{"created_at", "published_at", "uri", "author", "text", "lang", "reply_to", "card", "links", "v"}
+	want := []string{"created_at", "published_at", "uri", "author", "text", "lang", "reply_to", "card", "links", "v", "labels"}
 	if !slices.Equal(got, want) {
 		t.Errorf("columns %v, want %v", got, want)
 	}
@@ -88,6 +92,7 @@ func TestPostFromCarriesEveryField(t *testing.T) {
 	p := bus.Post{
 		V: 1, At: time.Unix(1, 0), URI: "u", Author: "a", Text: "t", Lang: []string{"en"}, ReplyTo: "r",
 		Card: &bus.Card{URL: "https://x", Title: "T", Description: "D"}, Links: []string{"https://x"},
+		Labels: []string{"porn"},
 	}
 	v := reflect.ValueOf(p)
 	for i := range v.NumField() {

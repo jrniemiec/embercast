@@ -397,6 +397,27 @@ type record struct {
 			URI  string `json:"uri"`
 		} `json:"features"`
 	} `json:"facets"`
+	// Self-labels (com.atproto.label.defs#selfLabels): what the author
+	// marked the post as, e.g. porn or graphic-media.
+	Labels *struct {
+		Values []struct {
+			Val string `json:"val"`
+		} `json:"values"`
+	} `json:"labels"`
+}
+
+// labels returns the post's self-labels, without empty values or repeats.
+func (r *record) labels() []string {
+	if r.Labels == nil {
+		return nil
+	}
+	var out []string
+	for _, v := range r.Labels.Values {
+		if v.Val != "" && !slices.Contains(out, v.Val) {
+			out = append(out, v.Val)
+		}
+	}
+	return out
 }
 
 // recordEmbed is a post's embed, reduced to its link card: an external embed
@@ -513,6 +534,7 @@ func toPost(ev jetstreamEvent, lang string, minRunes int, minLatin float64) (p b
 		Lang:   r.Langs,
 		Card:   card,
 		Links:  r.links(),
+		Labels: r.labels(),
 	}
 	if r.Reply != nil {
 		p.ReplyTo = r.Reply.Parent.URI

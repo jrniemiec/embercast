@@ -549,3 +549,29 @@ func TestLatinShare(t *testing.T) {
 		}
 	}
 }
+
+// Self-labels come from the record's selfLabels, without empty values or
+// repeats; a post without them has none.
+func TestToPostLabels(t *testing.T) {
+	ev := decode(t, `{"did":"did:plc:a","time_us":1794333502662637,"cursor":7,"kind":"commit",
+		"commit":{"operation":"create","collection":"app.bsky.feed.post","rkey":"3abc",
+		"record":{"text":"`+longText+`","createdAt":"2026-11-10T17:58:22.408Z","langs":["en"],
+		"labels":{"$type":"com.atproto.label.defs#selfLabels",
+			"values":[{"val":"porn"},{"val":""},{"val":"nudity"},{"val":"porn"}]}}}}`)
+	p, drop, _ := toPost(ev, "en", DefaultMinRunes, DefaultMinLatin)
+	if drop != "" {
+		t.Fatalf("dropped: %s", drop)
+	}
+	if !slices.Equal(p.Labels, []string{"porn", "nudity"}) {
+		t.Errorf("labels %v, want [porn nudity]", p.Labels)
+	}
+
+	p, _, _ = toPost(decode(t, postEvent(1, []string{"en"}, longText)), "en", DefaultMinRunes, DefaultMinLatin)
+	if p.Labels != nil {
+		t.Errorf("labels %v on a post without them", p.Labels)
+	}
+	b, _ := json.Marshal(p)
+	if strings.Contains(string(b), "labels") {
+		t.Errorf("empty labels are on the wire: %s", b)
+	}
+}

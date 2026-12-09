@@ -35,6 +35,7 @@ type Post struct {
 	Card        *Card     `parquet:"card,optional"` // the link card; null without one, and in files from before 2026-11-19
 	Links       []string  `parquet:"links,list"`    // full URLs linked in the text
 	V           int32     `parquet:"v"`             // the message's schema version, bus.PostV
+	Labels      []string  `parquet:"labels,list"`   // the author's self-labels; null in files from before 2026-12-08
 }
 
 // Card is a post's link card, a struct column: card.url, card.title,
@@ -63,6 +64,7 @@ func PostFrom(p bus.Post, publishedAt time.Time) Post {
 		Card:        cardFrom(p.Card),
 		Links:       p.Links,
 		V:           int32(p.V),
+		Labels:      p.Labels,
 	}
 }
 
