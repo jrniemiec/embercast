@@ -46,11 +46,15 @@ type filter struct {
 	Adult             bool   // show adult events (event.Event.Adult); hidden by default
 }
 
-// filterOf is r's filter; the public listener never shows adult events.
+// filterOf is r's filter; the public listener never shows adult events,
+// nor the unfiltered kinds (spam, bots).
 func filterOf(r *http.Request) filter {
 	f := filterFrom(r.URL.Query())
 	if isPublic(r) {
 		f.Adult = false
+		if f.Kind == KindAll {
+			f.Kind = KindStories
+		}
 	}
 	return f
 }

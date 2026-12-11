@@ -89,10 +89,12 @@ func TestAdultHidden(t *testing.T) {
 }
 
 // The public listener never shows adult events: no adult chip, adult=1
-// ignored, an adult story's page and detail as if gone.
+// ignored, an adult story's page and detail as if gone. Nor the unfiltered
+// kinds: no chip, kind=unfiltered shows the stories.
 func TestAdultPublic(t *testing.T) {
 	l := NewLive(6*time.Hour, nil, now)
 	l.ApplyEvent(story("news", "news", "world", 50, true))
+	l.ApplyEvent(story("spam", "spam", "other", 40, true))
 	l.ApplyEvent(adult("admeme", "meme"))
 	s, err := NewServer(Config{PublicToken: testToken, PublicCookie: time.Hour, NoticeVersion: 1}, l, elog.Default())
 	if err != nil {
@@ -114,6 +116,9 @@ func TestAdultPublic(t *testing.T) {
 		if strings.Contains(body, `data-id="admeme"`) || strings.Contains(body, "adult=1") || !strings.Contains(body, `data-id="news"`) {
 			t.Errorf("public %s: adult row or chip shown", url)
 		}
+		if strings.Contains(body, `data-id="spam"`) || strings.Contains(body, "unfiltered") {
+			t.Errorf("public %s: spam row or unfiltered chip shown", url)
+		}
 	}
 	if w := get(pub, "/front/admeme"); w.Code != 404 || strings.Contains(w.Body.String(), "In figures") {
 		t.Errorf("public adult story: %d", w.Code)
@@ -127,6 +132,9 @@ func TestAdultPublic(t *testing.T) {
 	// The private listener keeps the chip and the pages.
 	if body := get(priv, "/table?adult=1").Body.String(); !strings.Contains(body, `data-id="admeme"`) {
 		t.Error("private adult=1: no adult row")
+	}
+	if body := get(priv, "/table?kind=unfiltered").Body.String(); !strings.Contains(body, `data-id="spam"`) {
+		t.Error("private unfiltered: no spam row")
 	}
 	if w := get(priv, "/front/admeme"); w.Code != 200 {
 		t.Errorf("private adult story: %d", w.Code)

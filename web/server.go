@@ -374,6 +374,9 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		pv.Views = append(pv.Views, chip{v.Label, "/table" + filter{View: v.View, Kind: f.Kind, Focus: f.Focus, Adult: f.Adult}.query(), v.Tip, v.View == f.View})
 	}
 	for _, k := range kindChips {
+		if k.Kind == KindAll && isPublic(r) {
+			continue
+		}
 		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: f.View, Kind: k.Kind, Focus: f.Focus, Adult: f.Adult}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	// One chip per focus area seen in events; the one on turns it off.
@@ -416,6 +419,9 @@ func (s *Server) dayPage(w http.ResponseWriter, r *http.Request, f filter, day, 
 	pv := pageView{Strip: st, Rows: s.live.dayRows(f, day, now), Day: day.Format("Monday, January 2, 2006")}
 	pv.Prev, pv.Next, pv.NextToday = s.live.dayNav(f, day, now)
 	for _, k := range kindChips {
+		if k.Kind == KindAll && isPublic(r) {
+			continue
+		}
 		pv.Kinds = append(pv.Kinds, chip{k.Label, "/table" + filter{View: ViewOpen, Kind: k.Kind, Focus: f.Focus, Day: f.Day, Adult: f.Adult}.query(), k.Tip, k.Kind == f.Kind})
 	}
 	for _, name := range s.live.focuses(f.Focus) {
