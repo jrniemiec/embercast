@@ -317,7 +317,7 @@ type pageView struct {
 	Views    []chip
 	Kinds    []chip
 	Focuses  []chip // focus areas ("tech"): the events their clusters found
-	Adult    chip   // shows or hides adult events
+	Adult    *chip  // shows or hides adult events; nil on the public listener, which never shows them
 	Rows     []rowView
 	NewCount int
 	Since    string
@@ -329,11 +329,15 @@ type pageView struct {
 	NextToday  bool   // Next is the live table
 }
 
-// adultChip turns adult events on or off, keeping the rest of f.
-func adultChip(f filter) chip {
+// adultChip turns adult events on or off, keeping the rest of f; nil on
+// the public listener.
+func adultChip(r *http.Request, f filter) *chip {
+	if isPublic(r) {
+		return nil
+	}
 	to := f
 	to.Adult = !f.Adult
-	return chip{"adult", "/table" + to.query(), "Sexual content, hidden by default; again to hide", f.Adult}
+	return &chip{"adult", "/table" + to.query(), "Sexual content, hidden by default; again to hide", f.Adult}
 }
 
 // seenCookie holds the time of the last page load, for "new since".
@@ -341,7 +345,7 @@ const seenCookie = "embercast_seen"
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
-	f := filterFrom(r.URL.Query())
+	f := filterOf(r)
 	if day, ok := pastDay(f.Day, now); ok {
 		s.dayPage(w, r, f, day, now)
 		return
@@ -381,7 +385,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(),
 			"Only events its own " + name + " cluster found, with easier limits; again for all", name == f.Focus})
 	}
-	pv.Adult = adultChip(f)
+	pv.Adult = adultChip(r, f)
 	for _, row := range pv.Rows {
 		if row.New {
 			pv.NewCount++
@@ -421,14 +425,14 @@ func (s *Server) dayPage(w http.ResponseWriter, r *http.Request, f filter, day, 
 		}
 		pv.Focuses = append(pv.Focuses, chip{name, "/table" + to.query(), "Only events its own " + name + " cluster found; again for all", name == f.Focus})
 	}
-	pv.Adult = adultChip(f)
+	pv.Adult = adultChip(r, f)
 	pv.Notice = noticeFor(r)
 	s.write(w, "page", pv)
 }
 
 func (s *Server) event(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.live.detail(r.PathValue("id"), time.Now())
-	if !ok {
+	if !ok || isPublic(r) && s.live.isAdult(r.PathValue("id")) {
 		http.Error(w, "no such event", http.StatusNotFound)
 		return
 	}
@@ -443,7 +447,7 @@ func (s *Server) updates(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
-	sub := &subscriber{f: filterFrom(r.URL.Query()), public: isPublic(r), lastVisit: time.Now(), ch: make(chan []byte, subBuffer)}
+	sub := &subscriber{f: filterOf(r), public: isPublic(r), lastVisit: time.Now(), ch: make(chan []byte, subBuffer)}
 	if sec, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); err == nil {
 		sub.lastVisit = time.Unix(sec, 0)
 	}

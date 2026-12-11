@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"html/template"
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -43,6 +44,15 @@ type filter struct {
 	View, Kind, Focus string
 	Day               string // checked by the page; "" on the live table
 	Adult             bool   // show adult events (event.Event.Adult); hidden by default
+}
+
+// filterOf is r's filter; the public listener never shows adult events.
+func filterOf(r *http.Request) filter {
+	f := filterFrom(r.URL.Query())
+	if isPublic(r) {
+		f.Adult = false
+	}
+	return f
 }
 
 // filterFrom reads a filter from a request's query, defaulting bad values.

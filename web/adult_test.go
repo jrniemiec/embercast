@@ -1,6 +1,7 @@
 package web
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -84,5 +85,50 @@ func TestAdultHidden(t *testing.T) {
 	}
 	if !(filter{View: ViewOpen, Kind: KindStories, Adult: true}).match(ad, day) {
 		t.Error("the updates stream of an adult=1 page leaves an adult event out")
+	}
+}
+
+// The public listener never shows adult events: no adult chip, adult=1
+// ignored, an adult story's page and detail as if gone.
+func TestAdultPublic(t *testing.T) {
+	l := NewLive(6*time.Hour, nil, now)
+	l.ApplyEvent(story("news", "news", "world", 50, true))
+	l.ApplyEvent(adult("admeme", "meme"))
+	s, err := NewServer(Config{PublicToken: testToken, PublicCookie: time.Hour, NoticeVersion: 1}, l, elog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.tickStrip(now)
+	pub, priv := s.routes(true), s.routes(false)
+	ver, id, user := "1", "9f3a61c07be24d18", "alice"
+	cookie := &http.Cookie{Name: visitorCookie, Value: ver + "." + id + "." + s.signature(ver, id, user) + "." + user}
+	get := func(h http.Handler, url string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", url, nil)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for _, url := range []string{"/table", "/table?adult=1", "/table?adult=1&kind=unfiltered"} {
+		body := get(pub, url).Body.String()
+		if strings.Contains(body, `data-id="admeme"`) || strings.Contains(body, "adult=1") || !strings.Contains(body, `data-id="news"`) {
+			t.Errorf("public %s: adult row or chip shown", url)
+		}
+	}
+	if w := get(pub, "/front/admeme"); w.Code != 404 || strings.Contains(w.Body.String(), "In figures") {
+		t.Errorf("public adult story: %d", w.Code)
+	}
+	if w := get(pub, "/event/admeme"); w.Code != 404 {
+		t.Errorf("public adult detail: %d", w.Code)
+	}
+	if w := get(pub, "/front/news"); w.Code != 200 {
+		t.Errorf("public story: %d", w.Code)
+	}
+	// The private listener keeps the chip and the pages.
+	if body := get(priv, "/table?adult=1").Body.String(); !strings.Contains(body, `data-id="admeme"`) {
+		t.Error("private adult=1: no adult row")
+	}
+	if w := get(priv, "/front/admeme"); w.Code != 200 {
+		t.Errorf("private adult story: %d", w.Code)
 	}
 }

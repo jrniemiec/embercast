@@ -602,6 +602,17 @@ func mark(label string, ago, window time.Duration, right float64, wiki bool) cha
 }
 
 // story builds the page of the event id, false if not held.
+// isAdult reports whether the event id, open or closed, is adult.
+func (l *Live) isAdult(id string) bool {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	e := l.events[id]
+	if e == nil {
+		e = l.past[id]
+	}
+	return e != nil && e.Adult
+}
+
 func (l *Live) story(id string, now time.Time) (storyView, bool) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -764,7 +775,7 @@ func (s *Server) frontEdition(w http.ResponseWriter, r *http.Request) {
 func (s *Server) story(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.live.story(r.PathValue("id"), time.Now())
 	v.Notice = noticeFor(r)
-	if !ok {
+	if !ok || isPublic(r) && s.live.isAdult(r.PathValue("id")) { // the public listener never shows adult stories
 		v = storyView{frontStory: frontStory{Title: "This story has ended"}, Gone: true, Notice: noticeFor(r)}
 		b, err := s.render("story", v)
 		if err != nil {
