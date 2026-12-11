@@ -3,7 +3,8 @@
 <!--
   Runs deploy/up.sh once at login: brew services, topics, then every
   embercast process not running. Template: make launchd-install writes it
-  to ~/Library/LaunchAgents with @REPO@ replaced by the repo's path.
+  to ~/Library/LaunchAgents with @REPO@ replaced by the repo's path and @HOME@
+  by the prod home (~/.embercast).
   No KeepAlive: deploy/procs.sh stays in charge of the processes, and
   make stop is not undone.
 -->
@@ -31,8 +32,8 @@
     <string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>StandardOutPath</key>
-  <string>@REPO@/local/logs/up.log</string>
+  <string>@HOME@/logs/up.log</string>
   <key>StandardErrorPath</key>
-  <string>@REPO@/local/logs/up.log</string>
+  <string>@HOME@/logs/up.log</string>
 </dict>
 </plist>

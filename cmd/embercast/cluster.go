@@ -67,7 +67,7 @@ the label, and "cluster titled" is logged with the reason for the kind.
 With -sink=kafka every call, input and raw reply included, also goes to
 -calls (e.g. %s), for work archive to keep (replays against other models).
 
--focus names a focus file (e.g. local/config/focus-tech.jsonc): one topic
+-focus names a focus file (e.g. ~/.embercast/config/focus-tech.jsonc): one topic
 area, clustered beside the general cluster. Only posts whose text has one of
 its keywords, or whose links or link card point to one of its domains, are
 clustered; its min_authors and window replace cluster.min_authors and
@@ -82,14 +82,14 @@ flags (defaults from the config):
 
 const clusterExamples = `
 examples:
-  embercast work cluster -env prod -config local/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -calls llm.calls -group embercast.cluster -replay 2h
-  embercast work cluster -env test -config local/config/embercast-openai.jsonc -in bsky.vectors -group embercast.cluster.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{id, posts, authors, burst, rising}'
-  embercast work cluster -env shadow -config local/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
-  embercast work cluster -env prod -config local/config/embercast-nomic.jsonc -focus local/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
+  embercast work cluster -env prod -config ~/.embercast/config/embercast-openai.jsonc -in bsky.vectors -out bsky.clusters -calls llm.calls -group embercast.cluster -replay 2h
+  embercast work cluster -env test -config ~/.embercast/config/embercast-openai.jsonc -in bsky.vectors -group embercast.cluster.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{id, posts, authors, burst, rising}'
+  embercast work cluster -env shadow -config ~/.embercast/config/embercast-nomic.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
+  embercast work cluster -env prod -config ~/.embercast/config/embercast-nomic.jsonc -focus ~/.embercast/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
   make -s kafka-tail TOPIC=bsky.clusters | jq '{at, id, posts, authors, burst, rising, texts}'
   make -s kafka-tail TOPIC=bsky.clusters | jq -c 'select(.rising) | {title, links: [.links[] | {shares, title}]}'
-  jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' local/logs/work-cluster.jsonl
-  jq -c 'select(.msg == "cluster titled") | {cluster, kind, title, reason}' local/logs/work-cluster.jsonl
+  jq 'select(.msg == "cluster rising") | {cluster, posts, authors, burst, texts}' ~/.embercast/logs/work-cluster.jsonl
+  jq -c 'select(.msg == "cluster titled") | {cluster, kind, title, reason}' ~/.embercast/logs/work-cluster.jsonl
 `
 
 // workCluster runs work cluster.
@@ -103,7 +103,7 @@ func workCluster(args []string, cfg config.Config) error {
 	replay := fs.Duration("replay", cfg.Cluster.Replay.D(), "how much of -in to read again at start (cluster.replay)")
 	title := fs.Bool("title", cfg.Cluster.Title, "label rising clusters with an LLM (cluster.title)")
 	callsTopic := fs.String("calls", "", "topic every LLM call goes to (-sink=kafka with -title), e.g. "+bus.TopicLLMCalls)
-	focusPath := fs.String("focus", "", "focus file: cluster only one topic area, with its limits (e.g. local/config/focus-tech.jsonc)")
+	focusPath := fs.String("focus", "", "focus file: cluster only one topic area, with its limits (e.g. ~/.embercast/config/focus-tech.jsonc)")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, clusterUsage,
 			cc.Threshold, bc.Bucket, cc.MinAuthors, cc.Window, cfg.Cluster.Replay.D(), cc.Samples,

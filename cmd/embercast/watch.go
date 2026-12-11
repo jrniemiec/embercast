@@ -51,7 +51,7 @@ func runWatch(args []string, cfg config.Config) error {
 	registerWatchMetrics()
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	notify := fs.Bool("notify", cfg.Watch.Notify, "show macOS notifications; false only prints (watch.notify)")
-	logs := fs.String("logs", "", "comma-separated directories whose *.jsonl logs are followed, e.g. local/logs,local/logs/nomic")
+	logs := fs.String("logs", "", "comma-separated directories whose *.jsonl logs are followed, e.g. ~/.embercast/logs,~/.embercast/logs/nomic")
 	fs.Usage = func() {
 		fmt.Fprintf(os.Stderr, watchUsage, wc.ReconnectBurst, wc.RepeatAfter, wc.SilentAfter, wc.RepeatAfter)
 		fs.PrintDefaults()

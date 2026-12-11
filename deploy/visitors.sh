@@ -18,7 +18,8 @@
 #	make visitors-follow
 set -u
 cd "$(dirname "$0")/.."
-log=${WEB_LOG:-local/logs/nomic/web.jsonl}
+H=${EMBERCAST_HOME:-$HOME/.embercast} # the prod home (local/embercast-prod-home.md)
+log=${WEB_LOG:-$H/logs/nomic/web.jsonl}
 [ -r "$log" ] || { echo "visitors: cannot read $log" >&2; exit 1; }
 
 # The device and browser, from a user agent; whether a request is a page.

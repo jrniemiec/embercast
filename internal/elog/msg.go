@@ -3,7 +3,7 @@ package elog
 // Fixed log messages. Every entry uses one of these, never a formatted
 // string, so one grep finds every occurrence across every process:
 //
-//	jq 'select(.msg == "event confirmed")' local/logs/*.jsonl
+//	jq 'select(.msg == "event confirmed")' ~/.embercast/logs/*.jsonl
 //
 // Keep them lower case, present tense where it reads naturally, and stable:
 // a dashboard or alert may match on the text.

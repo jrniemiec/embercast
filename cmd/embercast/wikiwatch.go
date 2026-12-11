@@ -50,10 +50,10 @@ flags (defaults from the config):
 
 const wikiwatchExamples = `
 examples:
-  embercast work wikiwatch -env prod -config local/config/embercast-openai.jsonc -in wiki.edits -out wiki.spikes -group embercast.wikiwatch
-  embercast work wikiwatch -env test -config local/config/embercast-openai.jsonc -in wiki.edits -group embercast.wikiwatch.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{title, edits, editors, burst, spiking}'
+  embercast work wikiwatch -env prod -config ~/.embercast/config/embercast-openai.jsonc -in wiki.edits -out wiki.spikes -group embercast.wikiwatch
+  embercast work wikiwatch -env test -config ~/.embercast/config/embercast-openai.jsonc -in wiki.edits -group embercast.wikiwatch.test -sink=stdout -replay 1h -run-dir /tmp/run | jq -c '{title, edits, editors, burst, spiking}'
   make -s kafka-tail TOPIC=wiki.spikes | jq -c '{at, title, edits, editors, burst, spiking, summary}'
-  jq -c 'select(.msg == "page spike detected") | {page, edits, editors, burst}' local/logs/work-wikiwatch.jsonl
+  jq -c 'select(.msg == "page spike detected") | {page, edits, editors, burst}' ~/.embercast/logs/work-wikiwatch.jsonl
 `
 
 // workWikiwatch runs work wikiwatch.

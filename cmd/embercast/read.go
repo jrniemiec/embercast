@@ -74,9 +74,9 @@ flags (defaults from the config):
 
 const readExamples = `
 examples:
-  embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
-  embercast read bsky -env test -config local/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r .text
-  embercast read bsky -env test -config local/config/embercast-openai.jsonc -sink=stdout -lang pl -run-dir /tmp/run
+  embercast read bsky -env prod -config ~/.embercast/config/embercast-openai.jsonc -out bsky.posts
+  embercast read bsky -env test -config ~/.embercast/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r .text
+  embercast read bsky -env test -config ~/.embercast/config/embercast-openai.jsonc -sink=stdout -lang pl -run-dir /tmp/run
 `
 
 const readSourcesUsage = `usage: embercast read <source> [flags]
@@ -128,10 +128,10 @@ func openSink(name, topic, dir string, cfg config.Config) (source.Sink, error) {
 // cursor saved in runDir, so a restart within Jetstream's replay window
 // loses nothing. -sink=stdout is for watching: it starts at the live edge
 // and never touches the saved cursor, since stdout is not durable. Logs go
-// to local/logs/read-bsky.jsonl (and to stderr with -v), so stdout stays
+// to ~/.embercast/logs/read-bsky.jsonl (and to stderr with -v), so stdout stays
 // clean for piping:
 //
-//	embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
+//	embercast read bsky -env prod -config ~/.embercast/config/embercast-openai.jsonc -out bsky.posts
 func readBsky(args []string, cfg config.Config) error {
 	fs := flag.NewFlagSet("read bsky", flag.ContinueOnError)
 	lang := fs.String("lang", cfg.Bsky.Lang, "declared post language to keep (BCP 47, e.g. en, pl); regions match too (bsky.lang)")
@@ -260,10 +260,10 @@ flags (defaults from the config):
 
 const readWikiExamples = `
 examples:
-  embercast read wiki -env prod -config local/config/embercast-openai.jsonc -out wiki.edits
-  embercast read wiki -env prod -config local/config/embercast-openai.jsonc -out wiki.edits -since 2026-11-10T22:00:00Z
+  embercast read wiki -env prod -config ~/.embercast/config/embercast-openai.jsonc -out wiki.edits
+  embercast read wiki -env prod -config ~/.embercast/config/embercast-openai.jsonc -out wiki.edits -since 2026-11-10T22:00:00Z
                                                      first start: backfill, then live
-  embercast read wiki -env test -config local/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r 'select(.namespace == 0 and .bot == false) | .title'
+  embercast read wiki -env test -config ~/.embercast/config/embercast-openai.jsonc -sink=stdout -run-dir /tmp/run | jq -r 'select(.namespace == 0 and .bot == false) | .title'
 `
 
 // readWiki runs read wiki, the same way readBsky runs read bsky: Kafka by

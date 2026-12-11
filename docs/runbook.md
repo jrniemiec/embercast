@@ -24,7 +24,7 @@ the repo root. See the [README](../README.md) for what each process does.
 make status                 # every process: STATE, UPTIME, BINARY current/old, BUILD, METRICS
 make up                     # start whatever is not running (safe to repeat)
 make restart P=web E=prod   # one process
-make logs C=read-bsky       # follow a log (nomic chain: LOGS=local/logs/nomic C=work-cluster)
+make logs C=read-bsky       # follow a log (nomic chain: LOGS=~/.embercast/logs/nomic C=work-cluster)
 make targets                # Prometheus scrape targets and their health
 open http://localhost:8080  # front page
 open http://localhost:3000  # Grafana
@@ -60,10 +60,10 @@ Process names (`P=`): `reader`, `wiki`, `embed`, `cluster`, `cluster-tech`,
 `wikiwatch`, `match`, `archive`, `archive-wiki`, `archive-calls`, `watch`,
 `web`. `embed` and `cluster` exist in both `prod` and `fallback`.
 
-Each process's output goes to `local/logs/<name>.<env>.out` (crashes,
-panics) and its log to `<log_dir>/<command>.jsonl`: `local/logs/` for the
+Each process's output goes to `~/.embercast/logs/<name>.<env>.out` (crashes,
+panics) and its log to `<log_dir>/<command>.jsonl`: `~/.embercast/logs/` for the
 processes on `embercast-openai.jsonc` (readers, wikiwatch, archivers, watch,
-fallback), `local/logs/nomic/` for those on `embercast-nomic.jsonc` (embed,
+fallback), `~/.embercast/logs/nomic/` for those on `embercast-nomic.jsonc` (embed,
 cluster, cluster-tech, match, web).
 
 ---
@@ -104,12 +104,12 @@ A config file with a key the running binary does not know fails at start
 ## After a reboot
 
 launchd runs `make up` at login (`dev.embercast.up`), output in
-`local/logs/up.log`. It starts the brew services, waits for Kafka and
+`~/.embercast/logs/up.log`. It starts the brew services, waits for Kafka and
 Ollama, keeps the prod LLM loaded in Ollama, creates missing topics, then
 starts every process.
 
 ```bash
-tail -30 local/logs/up.log
+tail -30 ~/.embercast/logs/up.log
 make status
 ```
 
@@ -126,7 +126,7 @@ user does not affect processes running under yours.
 | Bluesky flowing | `make logs C=read-bsky`, stats line | `kept` ~900/min, `clamped` near 0 |
 | Wikipedia flowing | `make logs C=read-wiki` | stats line every minute |
 | Nothing behind | Grafana *Pipeline health*, consumer lag | near 0 |
-| Clusters sane | `LOGS=local/logs/nomic make logs C=work-cluster` | ~25k clusters, ~50–60 rising |
+| Clusters sane | `LOGS=~/.embercast/logs/nomic make logs C=work-cluster` | ~25k clusters, ~50–60 rising |
 | Stories arriving | front page | new stories through the day |
 | Ollama | `ollama ps` | `qwen3:8b` and `nomic-embed-text` loaded |
 | Disk | `df -h /` | well over 10% free |
@@ -142,8 +142,8 @@ LLM budget, reconnect storms and workers gone silent.
 
 ```bash
 make status
-tail -50 local/logs/<name>.prod.out           # crash or panic
-make logs C=<command>                         # LOGS=local/logs/nomic for the nomic chain
+tail -50 ~/.embercast/logs/<name>.prod.out           # crash or panic
+make logs C=<command>                         # LOGS=~/.embercast/logs/nomic for the nomic chain
 make start P=<name> E=prod
 ```
 
@@ -157,14 +157,14 @@ E=prod`. BUILD shows what is actually running.
 Check the reader:
 
 ```bash
-jq -c 'select(.msg == "stats") | {time, kept, clamped, dropped}' local/logs/read-bsky.jsonl | tail -5
-jq -c 'select(.msg | test("failover|resumed|disconnected")) | {time, msg, url, lost}' local/logs/read-bsky.jsonl | tail -10
+jq -c 'select(.msg == "stats") | {time, kept, clamped, dropped}' ~/.embercast/logs/read-bsky.jsonl | tail -5
+jq -c 'select(.msg | test("failover|resumed|disconnected")) | {time, msg, url, lost}' ~/.embercast/logs/read-bsky.jsonl | tail -10
 ```
 
 - Many `too old` drops, or `source failover`: a Jetstream host has fallen
   behind and serves old posts. The reader leaves such a host on its own
   (200 old posts in a row). To pin a good host, reorder `bsky.urls` in
-  `local/config/embercast-openai.jsonc` and `make restart P=reader E=prod`.
+  `~/.embercast/config/embercast-openai.jsonc` and `make restart P=reader E=prod`.
 - `lost` above `lost_warn` in `source resumed`: data was skipped; nothing to
   do but note it.
 - `kept` far above ~900/min with fresh posts: a real surge, or spam (see
@@ -180,7 +180,7 @@ grows with posts × clusters. A surge or a replay of old posts can take them
 from ~30% to several cores.
 
 ```bash
-LOGS=local/logs/nomic make logs C=work-cluster     # posts, clusters, rising per minute
+LOGS=~/.embercast/logs/nomic make logs C=work-cluster     # posts, clusters, rising per minute
 ```
 
 If clusters is far above ~25k, it comes back down as the extra clusters
@@ -228,8 +228,8 @@ group them into one cluster.
 
 ```bash
 make status                                # web and match running
-LOGS=local/logs/nomic make logs C=web      # replay caught up, errors
-LOGS=local/logs/nomic make logs C=work-match
+LOGS=~/.embercast/logs/nomic make logs C=web      # replay caught up, errors
+LOGS=~/.embercast/logs/nomic make logs C=work-match
 make restart P=web E=prod
 ```
 

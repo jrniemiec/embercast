@@ -47,7 +47,8 @@ wait_for ollama 'curl -sf localhost:11434/api/tags'
 # 2b. Keep the prod LLM loaded: Ollama unloads a model after 5 idle min, and
 #     the next call waits for the reload. A request with no prompt only loads
 #     it; keep_alive -1 keeps it until Ollama stops.
-conf=local/config/embercast-nomic.jsonc
+H=${EMBERCAST_HOME:-$HOME/.embercast} # the prod home (local/embercast-prod-home.md)
+conf=$H/config/embercast-nomic.jsonc
 llm=$(bin/embercast -config "$conf" config 2>/dev/null | jq -r 'select(.classify.provider == "ollama") | .classify.model')
 if [ -n "$llm" ]; then
 	if curl -sf -m 120 localhost:11434/api/generate -d "{\"model\":\"$llm\",\"keep_alive\":-1}" >/dev/null; then

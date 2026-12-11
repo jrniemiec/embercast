@@ -1,6 +1,7 @@
 // embercast config: every key at its built-in default.
 //
-//   cp examples/config/embercast.jsonc local/config/embercast.jsonc
+//   mkdir -p ~/.embercast/config
+//   cp examples/config/embercast.jsonc ~/.embercast/config/embercast.jsonc
 //
 // Keep only the keys you change; a missing key keeps its default, and an
 // unknown key is an error. Flags override this file: -log-level, -log-dir,
@@ -10,15 +11,17 @@
 // topics -brokers).
 // `embercast config` prints what a run would actually use.
 //
-// Paths are relative to the working directory. Durations are Go duration
+// Paths default to the prod home, ~/.embercast ($EMBERCAST_HOME moves the
+// defaults). A path may start with ~/, the user's home directory; any other
+// relative path is relative to the working directory. Durations are Go duration
 // strings: "500ms", "5s", "15m", "1h".
 {
   "paths": {
-    "log_dir": "local/logs", // local/logs/<command>.jsonl, e.g. read-bsky.jsonl
-    "run_dir": "local/run",  // locks and cursors; must be a local disk
+    "log_dir": "~/.embercast/logs", // <log_dir>/<command>.jsonl, e.g. read-bsky.jsonl
+    "run_dir": "~/.embercast/run",  // locks and cursors; must be a local disk
     // Parquet tables, <archive_dir>/<table>/dt=YYYY-MM-DD/: written by work
     // archive, read by eval, digest and web.
-    "archive_dir": "local/data/archive",
+    "archive_dir": "~/.embercast/data/archive",
   },
 
   "log": {
@@ -42,7 +45,7 @@
   },
 
   "bsky": {
-    "dir": "local/data/raw/bsky", // -sink=file: YYYY-MM-DD.jsonl per UTC day
+    "dir": "~/.embercast/data/raw/bsky", // -sink=file: YYYY-MM-DD.jsonl per UTC day
     // Jetstream hosts, tried in order; read starts on the first. A cursor
     // only applies on its own host, so moving to another resumes by time,
     // 10 s early.
@@ -76,7 +79,7 @@
   },
 
   "wiki": {
-    "dir": "local/data/raw/wiki", // -sink=file: YYYY-MM-DD.jsonl per UTC day
+    "dir": "~/.embercast/data/raw/wiki", // -sink=file: YYYY-MM-DD.jsonl per UTC day
     "url": "https://stream.wikimedia.org/v2/stream/recentchange",
     // Wikimedia refuses requests without a User-Agent, and asks for contact
     // details in it: a URL or an email address.

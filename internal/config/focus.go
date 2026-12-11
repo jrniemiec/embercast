@@ -12,7 +12,7 @@ import (
 	"github.com/jrniemiec/embercast/internal/jsonc"
 )
 
-// Focus is a focus file (local/config/focus-<name>.jsonc), given to work
+// Focus is a focus file (~/.embercast/config/focus-<name>.jsonc), given to work
 // cluster with -focus: one topic area, clustered beside the general cluster
 // with easier limits. Template: examples/config/focus-tech.jsonc.
 type Focus struct {

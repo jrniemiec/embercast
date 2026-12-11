@@ -28,6 +28,7 @@ func TestDefaultIsValid(t *testing.T) {
 
 // The example lists every key at its default; this keeps it from drifting.
 func TestExampleMatchesDefault(t *testing.T) {
+	t.Setenv("EMBERCAST_HOME", "") // the example spells out ~/.embercast
 	got, err := Load(filepath.Join("..", "..", "examples", "config", "embercast.jsonc"))
 	if err != nil {
 		t.Fatal(err)
@@ -126,5 +127,32 @@ func TestClassifyOllama(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("Validate error %v does not mention %s", err, key)
 		}
+	}
+}
+
+// A path starting with ~/ is under the user's home; EMBERCAST_HOME moves the
+// defaults.
+func TestHomePaths(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip(err)
+	}
+	f := filepath.Join(t.TempDir(), "c.jsonc")
+	if err := os.WriteFile(f, []byte(`{"paths": {"log_dir": "~/x/logs", "run_dir": "rel/run"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMBERCAST_HOME", "/srv/ember")
+	c, err := Load(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(home, "x", "logs"); c.Paths.LogDir != want {
+		t.Errorf("log_dir = %q, want %q", c.Paths.LogDir, want)
+	}
+	if c.Paths.RunDir != "rel/run" {
+		t.Errorf("run_dir = %q, want rel/run", c.Paths.RunDir)
+	}
+	if want := "/srv/ember/data/archive"; c.Paths.ArchiveDir != want {
+		t.Errorf("archive_dir = %q, want %q (the default under EMBERCAST_HOME)", c.Paths.ArchiveDir, want)
 	}
 }

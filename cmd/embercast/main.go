@@ -44,7 +44,7 @@ commands:
   work archive <topic>
                 Archive a topic as Parquet files, one per Kafka partition
                 and hour, for DuckDB: bsky.posts under
-                local/data/archive/bsky_posts/dt=…/, wiki.edits under
+                ~/.embercast/data/archive/bsky_posts/dt=…/, wiki.edits under
                 wiki_edits/. Offsets are committed only after a file is in
                 place. embercast work archive -h for its flags.
   work embed    Embed bsky.posts with OpenAI (OPENAI_API_KEY) into
@@ -124,28 +124,29 @@ config file changes them):
 `
 
 const usageTail = `
-Files (under the working directory, at their default paths):
-  local/config/embercast.jsonc          the config file; optional
-  local/logs/<command>.jsonl            the log, one per command: read-bsky.jsonl
-  local/run/<command>.lock              held while a reader runs; needs a local disk
-  local/run/bsky.cursor                 where read bsky resumes: cursor and time_us
-  local/data/raw/bsky/YYYY-MM-DD.jsonl  posts from read bsky -sink=file, one file per UTC day
-  local/run/wiki.cursor                 where read wiki resumes: SSE id and its time
-  local/data/raw/wiki/YYYY-MM-DD.jsonl  edits from read wiki -sink=file
-  local/data/archive/bsky_posts/dt=YYYY-MM-DD/
+Files (under the prod home, ~/.embercast or $EMBERCAST_HOME, at their
+default paths):
+  config/embercast.jsonc                the config file; optional
+  logs/<command>.jsonl                  the log, one per command: read-bsky.jsonl
+  run/<command>.lock                    held while a reader runs; needs a local disk
+  run/bsky.cursor                       where read bsky resumes: cursor and time_us
+  data/raw/bsky/YYYY-MM-DD.jsonl        posts from read bsky -sink=file, one file per UTC day
+  run/wiki.cursor                       where read wiki resumes: SSE id and its time
+  data/raw/wiki/YYYY-MM-DD.jsonl        edits from read wiki -sink=file
+  data/archive/bsky_posts/dt=YYYY-MM-DD/
                                         the archive's posts, as Parquet
-  local/data/archive/wiki_edits/dt=YYYY-MM-DD/
+  data/archive/wiki_edits/dt=YYYY-MM-DD/
                                         the archive's edits
 
 Examples (deploy/procs.sh has the full command of every pipeline process):
-  embercast read bsky -env prod -config local/config/embercast-openai.jsonc -out bsky.posts
+  embercast read bsky -env prod -config ~/.embercast/config/embercast-openai.jsonc -out bsky.posts
                                                      collect, resuming from the cursor
-  embercast work embed -env prod -config local/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
+  embercast work embed -env prod -config ~/.embercast/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
                                                      embed new posts into bsky.vectors
-  embercast work archive wiki.edits -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.edits
+  embercast work archive wiki.edits -env prod -config ~/.embercast/config/embercast-openai.jsonc -group embercast.archive.edits
                                                      archive wiki.edits as Parquet
-  tail -f local/logs/read-bsky.jsonl | jq -c .       follow a running reader
-  jq 'select(.msg == "source resumed")' local/logs/read-bsky.jsonl
+  tail -f ~/.embercast/logs/read-bsky.jsonl | jq -c .       follow a running reader
+  jq 'select(.msg == "source resumed")' ~/.embercast/logs/read-bsky.jsonl
                                                      every resume, with gap and lost
   embercast topics list                              the broker's topics against bus.Specs
   embercast config | jq .bsky                        the read bsky settings in effect
@@ -250,7 +251,7 @@ func main() {
 	lvl, _ := elog.ParseLevel(cfg.Log.Level) // Validate checked it
 
 	// One log file per process, named after the job it runs, so two processes
-	// never share one: "read bsky" -> local/logs/read-bsky.jsonl.
+	// never share one: "read bsky" -> ~/.embercast/logs/read-bsky.jsonl.
 	component := componentName(args)
 	path := filepath.Join(cfg.Paths.LogDir, strings.ReplaceAll(component, " ", "-")+".jsonl")
 

@@ -24,8 +24,10 @@
 set -u
 cd "$(dirname "$0")/.."
 
-OPENAI=local/config/embercast-openai.jsonc
-NOMIC=local/config/embercast-nomic.jsonc
+# The prod home: configs, data, cursors, logs (local/embercast-prod-home.md).
+H=${EMBERCAST_HOME:-$HOME/.embercast}
+OPENAI=$H/config/embercast-openai.jsonc
+NOMIC=$H/config/embercast-nomic.jsonc
 
 # name | command. A process is its name and its -env: "cluster" in prod and
 # "cluster" in shadow are two processes. The name is for P= and the .out
@@ -43,13 +45,13 @@ match         | work match                -env prod   -config $NOMIC -in bsky.cl
 archive       | work archive bsky.posts   -env prod   -config $OPENAI -group embercast.archive
 archive-calls | work archive llm.calls    -env prod   -config $OPENAI -group embercast.archive.calls
 archive-wiki  | work archive wiki.edits   -env prod   -config $OPENAI -group embercast.archive.edits
-watch         | watch                     -env prod   -config $OPENAI -logs local/logs,local/logs/nomic
+watch         | watch                     -env prod   -config $OPENAI -logs $H/logs,$H/logs/nomic
 web           | web                       -env prod   -config $NOMIC -in bsky.clusters.nomic -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
 embed         | work embed                -env prod   -config $NOMIC  -in bsky.posts         -out bsky.vectors.nomic  -group embercast.embed.nomic   -since 2h
 cluster       | work cluster              -env prod   -config $NOMIC  -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.nomic -replay 2h
-cluster-tech  | work cluster              -env prod   -config $NOMIC  -focus local/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
+cluster-tech  | work cluster              -env prod   -config $NOMIC  -focus $H/config/focus-tech.jsonc -in bsky.vectors.nomic -out bsky.clusters.nomic -calls llm.calls -group embercast.cluster.tech -replay 6h -metrics-addr :9113
 "
-LOGS=${LOGS:-local/logs}
+LOGS=${LOGS:-$H/logs}
 PROMETHEUS=${PROMETHEUS:-localhost:9090}
 GRAFANA=${GRAFANA:-localhost:3000}
 OLLAMA=${OLLAMA:-localhost:11434}

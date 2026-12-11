@@ -1,5 +1,5 @@
 // Package jsonc reads JSON with comments, for embercast's config files
-// (examples/config/embercast.jsonc, local/config/embercast.jsonc). It blanks
+// (examples/config/embercast.jsonc, ~/.embercast/config/embercast.jsonc). It blanks
 // out // line comments, /* */ block comments and trailing commas, then decodes
 // with encoding/json, so standard Go structs work unchanged.
 //

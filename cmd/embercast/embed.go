@@ -51,10 +51,10 @@ flags (defaults from the config):
 
 const embedExamples = `
 examples:
-  embercast work embed -env prod -config local/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
-  embercast work embed -env test -config local/config/embercast-openai.jsonc -in bsky.posts -group embercast.embed.test -sink=stdout | jq -c '{uri, text}'
-  embercast work embed -env shadow -config local/config/embercast-nomic.jsonc -in bsky.posts -out bsky.vectors.nomic -group embercast.embed.nomic -since 2h
-  jq -c 'select(.msg == "stats")' local/logs/work-embed.jsonl
+  embercast work embed -env prod -config ~/.embercast/config/embercast-openai.jsonc -in bsky.posts -out bsky.vectors -group embercast.embed
+  embercast work embed -env test -config ~/.embercast/config/embercast-openai.jsonc -in bsky.posts -group embercast.embed.test -sink=stdout | jq -c '{uri, text}'
+  embercast work embed -env shadow -config ~/.embercast/config/embercast-nomic.jsonc -in bsky.posts -out bsky.vectors.nomic -group embercast.embed.nomic -since 2h
+  jq -c 'select(.msg == "stats")' ~/.embercast/logs/work-embed.jsonl
 `
 
 // workEmbed runs work embed.

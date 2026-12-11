@@ -8,10 +8,13 @@ KAFKA ?= localhost:9092
 TOPIC ?= bsky.posts
 N     ?= 5
 
+# The prod home: configs, data, cursors, logs (local/embercast-prod-home.md).
+EMBERCAST_HOME ?= $(HOME)/.embercast
+
 # For logs and the archive-* targets: make logs C=work-archive-bsky.posts
 C       ?= read-bsky
-LOGS    ?= local/logs
-ARCHIVE ?= local/data/archive
+LOGS    ?= $(EMBERCAST_HOME)/logs
+ARCHIVE ?= $(EMBERCAST_HOME)/data/archive
 TABLE   ?= bsky_posts
 
 .PHONY: build test fmt vet install-services up-services down-services ps-services prometheus-config node-exporter-config grafana-config install-models install-mlx up-ollama down-ollama up-mlx down-mlx targets start stop kill restart status show-pipeline ps up down launchd-install launchd-run launchd-uninstall services topics kafka-count kafka-peek kafka-tail logs archive-files archive-count archive-schema duck sql git-repo share-link funnel-on funnel-off funnel-status visitors visitors-follow
@@ -112,8 +115,8 @@ MLX_PID  := local/run/mlx.pid
 up-mlx:
 	@[ -x $(MLX_VENV)/bin/python ] || { echo "no MLX venv: make install-mlx"; exit 1; }
 	@if [ -f $(MLX_PID) ] && kill -0 $$(cat $(MLX_PID)) 2>/dev/null; then echo "mlx already running (pid $$(cat $(MLX_PID)))"; exit 0; fi; \
-	mkdir -p local/run $(LOGS); \
-	nohup $(MLX_VENV)/bin/python deploy/mlx/server.py -port $(MLX_PORT) >> $(LOGS)/mlx.log 2>&1 & echo $$! > $(MLX_PID); \
+	mkdir -p local/run local/logs; \
+	nohup $(MLX_VENV)/bin/python deploy/mlx/server.py -port $(MLX_PORT) >> local/logs/mlx.log 2>&1 & echo $$! > $(MLX_PID); \
 	echo "mlx started (pid $$!, port $(MLX_PORT))"
 down-mlx:
 	@if [ -f $(MLX_PID) ] && kill $$(cat $(MLX_PID)) 2>/dev/null; then echo "mlx stopped"; else echo "mlx not running"; fi; \
@@ -224,12 +227,12 @@ up:
 # make up at every login, through launchd (deploy/launchd/dev.embercast.up.plist).
 # Install only copies the plist: launchd loads ~/Library/LaunchAgents at the
 # next login, so installing starts nothing now. launchd-run runs it once now,
-# as at login (output in local/logs/up.log). Uninstall unloads and removes it.
+# as at login (output in $(EMBERCAST_HOME)/logs/up.log). Uninstall unloads and removes it.
 LAUNCHD_LABEL = dev.embercast.up
 LAUNCHD_PLIST = $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
 launchd-install:
-	@mkdir -p local/logs
-	sed 's|@REPO@|$(CURDIR)|g' deploy/launchd/$(LAUNCHD_LABEL).plist > $(LAUNCHD_PLIST)
+	@mkdir -p $(EMBERCAST_HOME)/logs
+	sed -e 's|@REPO@|$(CURDIR)|g' -e 's|@HOME@|$(EMBERCAST_HOME)|g' deploy/launchd/$(LAUNCHD_LABEL).plist > $(LAUNCHD_PLIST)
 	plutil -lint $(LAUNCHD_PLIST)
 
 launchd-run: # loading runs it (RunAtLoad); once loaded, kickstart runs it again

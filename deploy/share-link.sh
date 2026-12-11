@@ -8,7 +8,7 @@
 # under (letters, digits, . _ -, up to 32). -port prints only the port of
 # public_addr, for make funnel-on.
 #
-#	deploy/share-link.sh [-user name] [-port] [config]   (default local/config/embercast-nomic.jsonc)
+#	deploy/share-link.sh [-user name] [-port] [config]   (default ~/.embercast/config/embercast-nomic.jsonc)
 #	make share-link [NAME=alice]
 set -u
 cd "$(dirname "$0")/.."
@@ -21,7 +21,8 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-conf=${1:-local/config/embercast-nomic.jsonc}
+H=${EMBERCAST_HOME:-$HOME/.embercast} # the prod home (local/embercast-prod-home.md)
+conf=${1:-$H/config/embercast-nomic.jsonc}
 
 die() { echo "share-link: $*" >&2; exit 1; }
 warn() { echo "share-link: warning: $*" >&2; }

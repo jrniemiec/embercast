@@ -35,7 +35,7 @@ Files go to <-dir>/<table>/dt=YYYY-MM-DD/p<partition>-o<first offset>.parquet.
 dt is the UTC day the messages were published to Kafka; query by event time
 (created_at for posts, edited_at for edits). A new group starts at the
 oldest message still in the topic. Each topic is its own process, with its
-own log: local/logs/work-archive-bsky.posts.jsonl for posts,
+own log: ~/.embercast/logs/work-archive-bsky.posts.jsonl for posts,
 work-archive-wiki.edits.jsonl for edits, work-archive-llm.calls.jsonl for
 LLM calls.
 
@@ -54,12 +54,12 @@ flags (defaults from the config):
 
 const archiveExamples = `
 examples:
-  embercast work archive bsky.posts -env prod -config local/config/embercast-openai.jsonc -group embercast.archive
-  embercast work archive wiki.edits -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.edits
-  embercast work archive llm.calls -env prod -config local/config/embercast-openai.jsonc -group embercast.archive.calls
-  embercast work archive bsky.posts -env test -config local/config/embercast-openai.jsonc -group embercast.archive.test -dir /tmp/arch
-  duckdb -c "SELECT count(*) FROM 'local/data/archive/bsky_posts/*/*.parquet'"
-  jq -c 'select(.msg == "archive file written")' local/logs/work-archive-bsky.posts.jsonl
+  embercast work archive bsky.posts -env prod -config ~/.embercast/config/embercast-openai.jsonc -group embercast.archive
+  embercast work archive wiki.edits -env prod -config ~/.embercast/config/embercast-openai.jsonc -group embercast.archive.edits
+  embercast work archive llm.calls -env prod -config ~/.embercast/config/embercast-openai.jsonc -group embercast.archive.calls
+  embercast work archive bsky.posts -env test -config ~/.embercast/config/embercast-openai.jsonc -group embercast.archive.test -dir /tmp/arch
+  duckdb -c "SELECT count(*) FROM '$HOME/.embercast/data/archive/bsky_posts/*/*.parquet'"
+  jq -c 'select(.msg == "archive file written")' ~/.embercast/logs/work-archive-bsky.posts.jsonl
 `
 
 const workUsage = `usage: embercast work <worker> [flags]

@@ -42,7 +42,7 @@ flags (defaults from the config):
 
 const webExamples = `
 examples:
-  embercast web -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
+  embercast web -env prod -config ~/.embercast/config/embercast-openai.jsonc -in bsky.clusters -events events -edits wiki.edits -calls llm.calls -posts bsky.posts
 `
 
 // webTopic is one topic web follows.

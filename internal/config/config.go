@@ -4,8 +4,9 @@
 // leaves out keeps its default; an unknown key is an error, so a typo is not
 // silently ignored.
 //
-// Paths are relative to the working directory, like everything under local/.
-// Durations are Go duration strings: "5s", "15m".
+// Paths default to the prod home (Home: ~/.embercast). A path in the file may
+// start with ~/, the user's home directory; any other relative path is
+// relative to the working directory. Durations are Go duration strings: "5s", "15m".
 package config
 
 import (
@@ -37,7 +38,29 @@ import (
 
 // DefaultPath is where the config file is looked for when -config is not
 // given. examples/config/embercast.jsonc is the template for it.
-var DefaultPath = filepath.Join("local", "config", "embercast.jsonc")
+var DefaultPath = filepath.Join(Home(), "config", "embercast.jsonc")
+
+// Home is the prod home: configs, data, cursors and logs, outside the
+// checkout so that git clean or a fresh clone cannot lose them.
+// $EMBERCAST_HOME, else ~/.embercast.
+func Home() string {
+	if h := os.Getenv("EMBERCAST_HOME"); h != "" {
+		return h
+	}
+	return expandHome("~/.embercast")
+}
+
+// expandHome replaces a leading ~/ with the user's home directory.
+func expandHome(p string) string {
+	if !strings.HasPrefix(p, "~/") {
+		return p
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return p
+	}
+	return filepath.Join(home, p[2:])
+}
 
 // Config is everything embercast reads from the config file.
 type Config struct {
@@ -405,9 +428,9 @@ func (w Wiki) Source() source.Wiki {
 func Default() Config {
 	return Config{
 		Paths: Paths{
-			LogDir:     filepath.Join("local", "logs"),
-			RunDir:     filepath.Join("local", "run"),
-			ArchiveDir: filepath.Join("local", "data", "archive"),
+			LogDir:     filepath.Join(Home(), "logs"),
+			RunDir:     filepath.Join(Home(), "run"),
+			ArchiveDir: filepath.Join(Home(), "data", "archive"),
 		},
 		Log: Log{
 			Level:        "info",
@@ -422,7 +445,7 @@ func Default() Config {
 			FlushTimeout: Duration(bus.DefaultFlushTimeout),
 		},
 		Bsky: Bsky{
-			Dir:             filepath.Join("local", "data", "raw", "bsky"),
+			Dir:             filepath.Join(Home(), "data", "raw", "bsky"),
 			URLs:            slices.Clone(source.JetstreamURLs),
 			FailoverAfter:   source.DefaultFailoverAfter,
 			Lang:            source.DefaultLang,
@@ -437,7 +460,7 @@ func Default() Config {
 			CheckpointEvery: Duration(source.DefaultCheckpointEvery),
 		},
 		Wiki: Wiki{
-			Dir:             filepath.Join("local", "data", "raw", "wiki"),
+			Dir:             filepath.Join(Home(), "data", "raw", "wiki"),
 			URL:             source.WikiStreamURL,
 			UserAgent:       source.DefaultUserAgent,
 			Wiki:            source.DefaultWiki,
@@ -562,6 +585,9 @@ func Load(path string) (Config, error) {
 	}
 	if err := jsonc.Unmarshal(data, &cfg); err != nil {
 		return cfg, fmt.Errorf("config %s: %w", path, err)
+	}
+	for _, p := range []*string{&cfg.Paths.LogDir, &cfg.Paths.RunDir, &cfg.Paths.ArchiveDir, &cfg.Bsky.Dir, &cfg.Wiki.Dir} {
+		*p = expandHome(*p)
 	}
 	return cfg, nil
 }

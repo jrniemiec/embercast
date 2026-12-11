@@ -66,21 +66,22 @@ ollama pull nomic-embed-text && ollama pull qwen3:8b
 make build                  # ./bin/embercast
 ```
 
-Config files live in `local/config/` (not in git). `deploy/procs.sh` expects
+Config files live in `~/.embercast/config/` (the prod home, outside the
+checkout; `EMBERCAST_HOME` moves it). `deploy/procs.sh` expects
 two, one per chain:
 
 | File | Chain | Used by |
 |---|---|---|
-| `local/config/embercast-openai.jsonc` | OpenAI | readers, wikiwatch, archivers, watch, fallback embed and cluster |
-| `local/config/embercast-nomic.jsonc` | nomic (prod) | embed, cluster, cluster-tech, match, web |
-| `local/config/focus-tech.jsonc` | — | cluster-tech |
+| `~/.embercast/config/embercast-openai.jsonc` | OpenAI | readers, wikiwatch, archivers, watch, fallback embed and cluster |
+| `~/.embercast/config/embercast-nomic.jsonc` | nomic (prod) | embed, cluster, cluster-tech, match, web |
+| `~/.embercast/config/focus-tech.jsonc` | — | cluster-tech |
 
 Start both from `examples/config/embercast.jsonc` and the focus file from
 `examples/config/focus-tech.jsonc`. The nomic file differs in `embed` (Ollama
 URL, `nomic-embed-text`, 768 dims, `clustering: ` prefix), `classify`
 (Ollama, `qwen3:8b`), the cosine thresholds in `cluster` and `match`,
-`metrics.ports` for embed and cluster, and `paths` (`local/logs/nomic`,
-`local/run/nomic`), so both chains can run side by side.
+`metrics.ports` for embed and cluster, and `paths` (`~/.embercast/logs/nomic`,
+`~/.embercast/run/nomic`), so both chains can run side by side.
 
 ---
 
@@ -218,8 +219,8 @@ listener for the internet, published by Tailscale Funnel:
 
 ## Observability
 
-**Logs.** One JSON-lines file per process under `local/logs/` (the nomic
-chain under `local/logs/nomic/`), plus `<name>.<env>.out` for stdout and
+**Logs.** One JSON-lines file per process under `~/.embercast/logs/` (the nomic
+chain under `~/.embercast/logs/nomic/`), plus `<name>.<env>.out` for stdout and
 crashes. Every line has `component`, `env`, `pid` and `version`. Every
 process writes a `stats` line each minute.
 
@@ -249,7 +250,7 @@ period, partitioned by publish day, and commits offsets only after a file is
 in place: a crash leaves neither a gap nor a duplicate.
 
 ```
-local/data/archive/
+~/.embercast/data/archive/
 ├── bsky_posts/dt=YYYY-MM-DD/p<partition>-o<offset>.parquet
 ├── wiki_edits/dt=YYYY-MM-DD/…
 └── llm_calls/dt=YYYY-MM-DD/…

@@ -1,7 +1,7 @@
 # Prometheus for embercast. The brew service reads this file directly
 # (make prometheus-config points it here), so the targets live in git.
 #
-# The ports must match metrics.ports in the config files under local/config/
+# The ports must match metrics.ports in the config files under ~/.embercast/config/
 # (embercast-openai.jsonc, embercast-nomic.jsonc); a mismatch shows as a
 # target down. Every series already carries component (the process name) and
 # env (its -env: prod, shadow, fallback); Prometheus adds job and instance

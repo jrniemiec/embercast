@@ -83,10 +83,10 @@ flags (defaults from the config):
 
 const matchExamples = `
 examples:
-  embercast work match -env prod -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
-  embercast work match -env test -config local/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -group embercast.match.test -sink=stdout -replay 6h -run-dir /tmp/run | jq -c '{id, state, title, families: [.sightings[].family]}'
+  embercast work match -env prod -config ~/.embercast/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
+  embercast work match -env test -config ~/.embercast/config/embercast-openai.jsonc -in bsky.clusters -spikes wiki.spikes -group embercast.match.test -sink=stdout -replay 6h -run-dir /tmp/run | jq -c '{id, state, title, families: [.sightings[].family]}'
   make -s kafka-tail TOPIC=events | jq -c '{id, state, title, rank}'
-  jq -c 'select(.msg == "sighting matched" or .msg == "event opened") | {msg, source, title, event, reason, candidates}' local/logs/work-match.jsonl
+  jq -c 'select(.msg == "sighting matched" or .msg == "event opened") | {msg, source, title, event, reason, candidates}' ~/.embercast/logs/work-match.jsonl
 `
 
 // candidatesLogged is how many candidates a decision's log line carries.

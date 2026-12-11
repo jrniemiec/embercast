@@ -173,7 +173,7 @@ make up                     # services, topics, then every process
 open http://localhost:8080
 ```
 
-Two config files go in `local/config/` first; the
+Two config files go in `~/.embercast/config/` first; the
 [reference](docs/reference.md#installation) explains them. `make status`
 shows every process; the [runbook](docs/runbook.md) covers the rest.
 

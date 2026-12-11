@@ -1,9 +1,9 @@
 // Focus file for `work cluster -focus`: one topic area, clustered beside the
 // general cluster with easier limits. The process keeps its chain's -config;
 // this file only adds the area. Every key is listed; an unknown key is an
-// error. Template; the live copy is local/config/focus-tech.jsonc.
+// error. Template; the live copy is ~/.embercast/config/focus-tech.jsonc.
 //
-//   cp examples/config/focus-tech.jsonc local/config/focus-tech.jsonc
+//   cp examples/config/focus-tech.jsonc ~/.embercast/config/focus-tech.jsonc
 //
 {
   "name": "tech", // marks clusters and events ("focus": "tech"), prefixes cluster IDs (tech-c…),
