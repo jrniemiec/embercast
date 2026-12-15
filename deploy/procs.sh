@@ -3,8 +3,8 @@
 # procs.sh status|show-pipeline
 #
 # Runs embercast's long-running processes in the background. start, stop,
-# kill and restart need both a process name and an env (prod, shadow,
-# fallback): one process, or all of one env. Nothing is assumed: a missing
+# kill and restart need both a process name and an env (prod, shadow):
+# one process, or all of one env. Nothing is assumed: a missing
 # name or env is an error. status lists every process; show-pipeline
 # draws the running pipeline from ps alone.
 #
@@ -38,8 +38,6 @@ NOMIC=$H/config/embercast-nomic.jsonc
 PROCS="
 reader        | read bsky                 -env prod   -config $OPENAI -out bsky.posts
 wiki          | read wiki                 -env prod   -config $OPENAI -out wiki.edits
-embed         | work embed                -env fallback -config $OPENAI -in bsky.posts         -out bsky.vectors        -group embercast.embed
-cluster       | work cluster              -env fallback -config $OPENAI -in bsky.vectors       -out bsky.clusters       -calls llm.calls -group embercast.cluster       -replay 2h
 wikiwatch     | work wikiwatch            -env prod   -config $OPENAI -in wiki.edits         -out wiki.spikes         -group embercast.wikiwatch
 match         | work match                -env prod   -config $NOMIC -in bsky.clusters.nomic -spikes wiki.spikes -out events -calls llm.calls -group embercast.match
 archive       | work archive bsky.posts   -env prod   -config $OPENAI -group embercast.archive

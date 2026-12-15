@@ -1,6 +1,6 @@
 #!/bin/bash
 # deploy/up.sh: bring everything up: the brew services, the topics, then
-# every embercast process that is not running, in all envs. Safe to repeat:
+# every embercast process that is not running. Safe to repeat:
 # what runs is left alone. make up runs it; so does launchd at login
 # (dev.embercast.up).
 set -u
@@ -63,9 +63,7 @@ fi
 bin/embercast topics create
 
 # 4. Processes: deploy/procs.sh start skips any already running.
-for env in prod fallback; do
-	deploy/procs.sh start all "$env"
-done
+deploy/procs.sh start all prod
 deploy/procs.sh status
 
 if [ "$kafka_was_down" = 1 ] && [ "$running_before" -gt 0 ]; then
